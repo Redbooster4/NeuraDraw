@@ -1,13 +1,13 @@
 require("dotenv").config();
 const nodemailer = require("nodemailer");
-const { google } = require("googleapis");
+const { OAuth2Client } = require("google-auth-library");
 
 const user = process.env.GOOGLE_USER;
 const clientId = process.env.GOOGLE_CLIENT_ID;
 const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
 const refreshToken = process.env.GOOGLE_REFRESH_TOKEN;
 
-const oauth2Client = new google.auth.OAuth2(
+const oauth2Client = new OAuth2Client(
   clientId,
   clientSecret,
   "https://developers.google.com/oauthplayground",

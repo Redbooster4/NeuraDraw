@@ -13,17 +13,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@react-three/drei": "^10.7.7",
-    "@react-three/fiber": "^9.6.1",
     "axios": "^1.16.1",
-    "ogl": "^1.0.11",
-    "perfect-freehand": "^1.2.1",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "react-router-dom": "^7.15.1",
-    "roughjs": "^4.6.6",
-    "socket.io-client": "^4.2.0",
-    "three": "^0.184.0"
+    "socket.io-client": "^4.2.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.33.0",

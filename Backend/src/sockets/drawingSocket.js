@@ -1,8 +1,9 @@
 require("dotenv").config();
-//const { pipeline, RawImage } = require("@xenova/transformers");
+const { InferenceClient } = require("@huggingface/inference");
+
 const userStrokes = {};
-const { RawImage, pipeline } = require("@huggingface/transformers");
-const fs = require("fs");
+const hf = new InferenceClient(process.env.HF_TOKEN);
+const MODEL_ID = process.env.HF_MODEL || "Xenova/quickdraw-mobilevit-small";
 
 module.exports = function (io) {
   io.on("connection", (socket) => {
@@ -10,7 +11,6 @@ module.exports = function (io) {
     userStrokes[socket.id] = [];
 
     socket.on("drawing", (data) => {
-      //console.log(`Socket Event Received: id:${socket.id}, X:${data.currentPoint?.x}, Y:${data.currentPoint?.y}`)
       socket.broadcast.emit("drawing", data);
 
       if (data.currentPoint) {
@@ -21,39 +21,35 @@ module.exports = function (io) {
     socket.on("stroke_completed", async (data) => {
       try {
         const points = userStrokes[socket.id];
-        let imageSnapshot = data.imageSnapshot;
+        const imageSnapshot = data.imageSnapshot;
         if (!points || points.length < 5) return;
         if (!imageSnapshot) {
           console.log("No Image Data Received from FRONTEND");
           return;
         }
-        //console.log(`Analyzing complete stroke for user ${socket.id}`);
 
-        const localPipe = await pipeline(
-          "image-classification",
-          "Xenova/quickdraw-mobilevit-small",
-        );
-        imageSnapshot = imageSnapshot.trim();
-
-        const base64 = imageSnapshot.replace(/^data:image\/[a-z]+;base64,/, "");
+        const trimmed = imageSnapshot.trim();
+        const mimeMatch = trimmed.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
+        const mimeType = mimeMatch ? mimeMatch[1] : "image/png";
+        const base64 = trimmed.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
         const buffer = Buffer.from(base64, "base64");
-        const blob = new Blob([buffer], { type: "image/png" });
-        let image = await RawImage.fromBlob(blob);
-        image = image.grayscale();
-        //console.log(imageSnapshot);
-        fs.writeFileSync("debug.png", buffer);
+        const blob = new Blob([buffer], { type: mimeType });
 
-        //console.log(pipe);
         let aiSuggestions;
         try {
-          aiSuggestions = await localPipe(image, { top_k: 1 });
+          const results = await hf.imageClassification({
+            model: MODEL_ID,
+            inputs: blob,
+          });
+          aiSuggestions = Array.isArray(results) ? results.slice(0, 1) : [];
         } catch (err) {
-          if (err.message.includes("logits is not iterable")) {
+          if (err.message?.includes("logits is not iterable")) {
             aiSuggestions = [{ label: "User Doodle", score: 1.0 }];
           } else {
             throw err;
           }
         }
+
         console.log("AI: ", aiSuggestions);
         socket.emit("ai_prediction", {
           predictions: aiSuggestions,
