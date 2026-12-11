@@ -1,19 +1,18 @@
 const express = require("express");
 const morgan = require("morgan")
+const mongoose = require("mongoose")
 const authRoute = require("./routes/auth.routes")
 const cors = require("cors")
 const cookieParser = require("cookie-parser")
 
-const app = express();
+const { corsOrigin } = require("./config/cors")
 
-const allowedOrigins = [
-    "http://localhost:5000",   // ← add your actual frontend port
-    "http://localhost:5173",   // Vite
-    "http://localhost:3001",   // CRA
-    "https://yourproductiondomain.com",
-]
+const app = express();
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+
 const corsOptions = {
-    origin: allowedOrigins, 
+    origin: corsOrigin,
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
@@ -22,10 +21,34 @@ const corsOptions = {
 app.options("/{*path}", cors(corsOptions));
 app.use(cors(corsOptions));
 
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
-app.use(morgan("dev"));
+app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));
 
-app.use("/api/auth", authRoute)
+app.get("/", (req, res) => {
+    res.status(200).json({
+        service: "neuradraw-backend",
+        status: "ok",
+    });
+});
+
+app.get("/health", (req, res) => {
+    const dbConnected = mongoose.connection.readyState === 1;
+    res.status(dbConnected ? 200 : 503).json({
+        status: dbConnected ? "ok" : "degraded",
+        db: dbConnected ? "connected" : "disconnected",
+    });
+});
+
+app.use("/api/auth", authRoute);
+
+app.use((err, req, res, next) => {
+    console.error("Unhandled server error:", err);
+    if (res.headersSent) return next(err);
+    const status = err.status || err.statusCode || 500;
+    return res.status(status).json({
+        message: status >= 500 ? "Internal server error" : err.message,
+    });
+});
 
 module.exports = app;

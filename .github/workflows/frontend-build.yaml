@@ -3,7 +3,7 @@ name: Frontend Build
 on:
   push:
     paths:
-      - "Drawing-app/**"
+      - "Frontend/**"
 
 jobs:
   frontend:
@@ -11,7 +11,7 @@ jobs:
 
     defaults:
       run:
-        working-directory: Drawing-app
+        working-directory: Frontend
 
     steps:
       - uses: actions/checkout@v4

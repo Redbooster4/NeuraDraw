@@ -16,20 +16,16 @@ Express + Socket.IO backend for **NeuraDraw**, an AI-powered multi-user collabor
 
 - **Server**: Node.js, Express 5, Socket.IO 4
 - **Database**: MongoDB via Mongoose 9
-- **AI Inference**: `@huggingface/inference` (`Xenova/quickdraw-mobilevit-small`)
-- **Auth & Email**: JWT (`jsonwebtoken`), `bcryptjs`, `cookie-parser`, Nodemailer + `google-auth-library`
+- **AI Inference**: `@huggingface/transformers` (`Xenova/quickdraw-mobilevit-small`, local ONNX inference)
+- **Authentication**: JWT (`jsonwebtoken`), `bcryptjs`, `cookie-parser`
 
 ## Environment Variables (`.env`)
 
 - `PORT` — HTTP/Socket.IO port (e.g. `3000`)
 - `MONGO_URI` — MongoDB connection string
 - `JWT_SECRET` — Secret used to sign and verify JWT tokens
-- `HF_TOKEN` — Hugging Face API token for remote doodle classification
+- `FRONTEND_ORIGIN` — Optional deployed frontend origin allowed by HTTP and Socket.IO CORS
 - `HF_MODEL` — Optional model override (defaults to `Xenova/quickdraw-mobilevit-small`)
-- `GOOGLE_USER` — Gmail address for OTP emails
-- `GOOGLE_CLIENT_ID` — Google OAuth2 client ID
-- `GOOGLE_CLIENT_SECRET` — Google OAuth2 client secret
-- `GOOGLE_REFRESH_TOKEN` — Google OAuth2 refresh token
 
 ## Local Setup
 
@@ -46,5 +42,7 @@ docker compose up --build
 
 ## Endpoints & Socket Events
 
-- **Auth REST API (`/api/auth`)**: `POST /register`, `POST /verify`, `POST /login`, `POST /getUser`, `POST /getToken`, `POST /logout`
-- **Socket.IO**: `drawing` (broadcast strokes), `stroke_completed` (analyze canvas snapshot), `ai_prediction` (return top doodle classification)
+- **Endpoints & Health**: `GET /health`, Auth REST API (`/api/auth`: `POST /register`, `POST /login`, `POST /getUser`, `POST /getToken`, `POST /logout`)
+- **Socket.IO**: Lobby room listing, room create/join/leave/close, host-controlled AI toggle, and room-scoped drawing and classification events
+
+Active rooms and their latest canvas snapshots are stored in memory and are cleared when the backend restarts.

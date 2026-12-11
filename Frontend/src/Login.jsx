@@ -2,17 +2,17 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import PixelTrail from './components/PixelTrail';
 import axios from 'axios';
+import { API_URL } from "./api";
 
 function Login() {
     const [data, setData] = useState({
         username: "",
         email: "",
-        password: "",
-        otp: ""
+        password: ""
     })
     const [isRegister, setIsRegister] = useState(false);
     const [error, setError] = useState("");
-    const [step, setStep] = useState(1);
+    const [success, setSuccess] = useState("");
     const [loading, setLoading] = useState(false);
     const navigate = useNavigate();
 
@@ -21,19 +21,21 @@ function Login() {
     }
     
     async function handleLogin(e){
+        e?.preventDefault();
         setError("");
+        setSuccess("");
         if(!data.email.trim() || !data.password.trim()){
             setError("Username/Email and Password are required");
             return;
         }
         if(data.password.length < 6){
-            setError("Password must be 6 characters");
+            setError("Password must be at least 6 characters");
             return;
         }
         try{
             setLoading(true);
                 const resp = await axios.post(
-                "http://localhost:3000/api/auth/login",
+                `${API_URL}/api/auth/login`,
                 {
                     identifier: data.email || data.username, 
                     password: data.password
@@ -42,7 +44,7 @@ function Login() {
                     withCredentials: true
                 });
                 localStorage.setItem("token", resp.data.token);
-                navigate("/dashboard");
+                navigate("/lobby");
             }
         catch(err){
             console.log("Login Error Occured: ", err);
@@ -54,8 +56,10 @@ function Login() {
         }
     }
 
-    async function handleRegisterInitiate(e){
+    async function handleRegister(e){
+        e?.preventDefault();
         setError("");
+        setSuccess("");
         if(!data.username.trim()){
             setError("Username is Required")
             return
@@ -69,13 +73,13 @@ function Login() {
             return
         }
         if(data.password.length < 6){
-            setError("Password must be atleast 6 characters")
+            setError("Password must be at least 6 characters")
             return
         }
         try{
             setLoading(true);
             const resp = await axios.post(
-            "http://localhost:3000/api/auth/register",
+            `${API_URL}/api/auth/register`,
             {
                 username: data.username,
                 email: data.email, 
@@ -85,7 +89,8 @@ function Login() {
                 withCredentials: true
             });
             if(resp.status === 201){
-                setStep(2);
+                setIsRegister(false);
+                setSuccess("Account created successfully. Please log in.");
             }
         }
         catch(err){
@@ -98,34 +103,6 @@ function Login() {
         } 
     }
 
-    async function handleVerifyAndRegister(){
-        setError("");
-        if(!data.otp.trim()){
-            setError("OTP Required");
-            return;
-        }
-        try{
-            setLoading(true);
-            const resp = await axios.post(
-                "http://localhost:3000/api/auth/verify",
-                {
-                    email: data.email,
-                    otp: data.otp
-                },
-                { withCredentials: true }
-            );
-            localStorage.setItem("token", resp.data.token);
-            navigate("/dashboard");
-        } 
-        catch(err){
-            console.error("Verification Error Occurred: ",err);
-            const backendMessage=err.response?.data?.message;
-            setError(backendMessage || "Invalid OTP verification code.");
-        }
-        finally{
-            setLoading(false);
-        }
-    }
     return (
         <div className="flex min-h-screen" style={{ background: "#0E0C1A" }}>
             <div className="hidden md:flex w-1/2 items-center justify-center relative overflow-hidden" style={{ background: "#0c091b" }}>
@@ -153,10 +130,10 @@ function Login() {
                         }
                     </h1>
                     <p className="text-sm mb-8" style={{ color: "#594bf9" }}>
-                        {isRegister && step === 2 ? `Enter the OTP sent to ${data.email}`: `Enter your credentials to continue`} 
+                        {isRegister ? "Create an account with a username, email, and password" : "Enter your credentials to continue"}
                     </p>
-                    {isRegister && step === 1 && (
-                        <div className="flex flex-col w-full">
+                    {isRegister && (
+                        <form onSubmit={handleRegister} className="flex flex-col w-full">
                             <input
                                 type="text"
                                 name="username"
@@ -197,45 +174,18 @@ function Login() {
                                 }}
                             />
                             <button 
+                                type="submit"
                                 className="items-center font-semibold py-2 rounded-xl transition duration-200 mb-8"
                                 style={{ background: "#594bf9", color: "#EEEDFE" }}
                                 onMouseEnter={e => e.target.style.background="#776bfc"}
                                 onMouseLeave={e => e.target.style.background="#594bf9"}
-                                onClick={handleRegisterInitiate}
                                 disabled={loading}>
-                                {loading?"Sending Code...": "Send Verification Code"}
+                                {loading?"Creating Account...": "Create Account"}
                             </button>
-                        </div>
-                    )}
-                    
-                    {isRegister && step === 2 && (
-                        <div className="flex flex-col w-full gap-4">
-                            <input
-                                type="text"
-                                name="otp"
-                                placeholder="Enter your 6-digit OTP"
-                                value={data.otp}
-                                onChange={handleChange}
-                                className="w-full rounded-lg px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-white"
-                                style={{ background: "#0E0C1A", border: "1px solid #594bf9", color: "#EEEDFE" }}
-                            />
-                            <button
-                                onClick={handleVerifyAndRegister}
-                                disabled={loading}
-                                className="w-full font-semibold py-3 rounded-xl transition"
-                                style={{ background: "#594bf9", color: "#EEEDFE" }}>
-                                {loading ? "Verifying...":"Verify & Complete Registration"}
-                            </button>
-                            <button
-                                onClick={() => setStep(1)} 
-                                className="text-sm underline cursor-pointer self-center" 
-                                style={{ color: "#7F77DD" }}>
-                                Go Back / Edit Details
-                            </button>
-                        </div>
+                        </form>
                     )}
                     {!isRegister && (
-                        <div className="flex flex-col gap-5 w-full">
+                        <form onSubmit={handleLogin} className="flex flex-col gap-5 w-full">
                             <input
                                 type="text"
                                 name="email"
@@ -263,15 +213,15 @@ function Login() {
                                 }}
                             />
                             <button 
+                                type="submit"
                                 className="items-center w-40 font-semibold py-2 rounded-xl transition duration-200 mb-8"
                                 style={{ background: "#594bf9", color: "#EEEDFE" }}
                                 onMouseEnter={e => e.target.style.background="#776bfc"}
                                 onMouseLeave={e => e.target.style.background="#594bf9"}
-                                onClick={handleLogin}
                                 disabled={loading}>
                                 {loading?"Loading...":"Login"}
                             </button>
-                        </div>
+                        </form>
                     )}
                     
                     <p className="text-center text-sm mt-6" style={{ color: "#594bf9" }}>
@@ -283,8 +233,8 @@ function Login() {
                             style={{ color: "#ffffff" }} 
                             onClick={() => {
                                 setIsRegister(!isRegister);
-                                setStep(1);
                                 setError("");
+                                setSuccess("");
                             }}> 
                                 {isRegister?" Log In":" Sign up"}
                         </span>
@@ -293,6 +243,13 @@ function Login() {
                         error&&(
                             <p className="text-red-500 text-sm text-center mt-4 font-medium bg-red-500/10 py-2 rounded-lg border border-red-500/20">
                                 {error}
+                            </p>
+                        )
+                    }
+                    {
+                        success&&(
+                            <p className="text-green-300 text-sm text-center mt-4 font-medium">
+                                {success}
                             </p>
                         )
                     }

@@ -1,51 +1,36 @@
-import React, { useState, useEffect } from 'react';
-import {useNavigate} from "react-router-dom";
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import axios from "axios";
+import { API_URL } from "./api";
+import { disconnectSocket } from "./socket";
 
-function DoodleGenerator(props)
-{
+function TopBar() {
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const navigate = useNavigate();
-  async function handleLogout() {
+
+  const handleLogout = async () => {
+    setIsLoggingOut(true);
     try {
-      const resp = await axios.post(
-      "http://localhost:3000/api/auth/logout",
-      {},
-      { withCredentials: true });
-      navigate("/login");
-    } 
-    catch(err) {
-        console.error("Backend logout cleanup failed:", err);
-    } 
-    finally {
-        localStorage.removeItem("token");
-        navigate("/login");
+      await axios.post(`${API_URL}/api/auth/logout`, {}, { withCredentials: true });
+    } catch (error) {
+      console.error("Backend logout cleanup failed:", error);
+    } finally {
+      localStorage.removeItem("token");
+      disconnectSocket();
+      navigate("/login", { replace: true });
     }
-  }
-  return(
-    <div>
-      <h1 style={{
-        fontSize: '20px',
-        fontWeight: 'bold',
-        textAlign: 'center',
-      }}>
-        Voice to Doodle Feature
-      </h1>
-      <button
-        onClick={handleLogout}
-        style={{
-            position: 'absolute',
-            top: '30px', 
-            right: '30px',
-            backgroundColor: '#fb5956',
-            color: 'white',
-            padding: '10px 20px',
-            borderRadius: '5px',
-            cursor: 'pointer',
-            zIndex: 50
-          }}>
-            Logout
-        </button>
-    </div>
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleLogout}
+      disabled={isLoggingOut}
+      className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white transition hover:bg-red-700 disabled:cursor-wait disabled:opacity-60"
+    >
+      {isLoggingOut ? "Logging out…" : "Logout"}
+    </button>
   );
 }
 
-export default DoodleGenerator;
+export default TopBar;

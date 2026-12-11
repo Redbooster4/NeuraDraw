@@ -1,21 +1,20 @@
-# 1. Use a lightweight Node runtime base image
-FROM node:18
+FROM node:20-bookworm-slim
 
-# 2. Define the working directory inside the container isolation wall
 WORKDIR /app
 
-# 3. Copy package manifests first to leverage Docker's build layer caching
+ENV NODE_ENV=production \
+    PORT=3000 \
+    HF_HOME=/app/.cache/huggingface
+
 COPY package*.json ./
 
-# 4. Install production dependencies inside the container container
-RUN npm install --production
+RUN npm ci --omit=dev && mkdir -p /app/.cache/huggingface
 
-# 5. Copy your remaining application backend code files
 COPY . .
 
-# 6. Document and set the local environment communication port
 EXPOSE 3000
-ENV PORT=3000
 
-# 7. Start up your Node.js application server script
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
 CMD ["node", "server.js"]

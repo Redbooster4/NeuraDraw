@@ -9,15 +9,13 @@ const userSchema = new mongoose.Schema({
     email: {
         type: String, 
         required: [true, "Email is required"],
-        unique: [true, "Email must be unique"]
+        unique: [true, "Email must be unique"],
+        trim: true,
+        lowercase: true
     },
     password: {
         type: String, 
         required: [true, "Password is required"]
-    },
-    verified: {
-        type: Boolean, 
-        default: false
     },
 });
 const userModel = mongoose.model("user", userSchema);

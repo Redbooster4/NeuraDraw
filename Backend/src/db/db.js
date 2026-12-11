@@ -1,16 +1,11 @@
-const mongoose = require("mongoose")
+const mongoose = require("mongoose");
 
 async function connectDB() {
-    if (!process.env.MONGO_URI){
+    if (!process.env.MONGO_URI) {
         throw new Error("MONGO_URI is not defined !!");
     }
-    try{
-        await mongoose.connect(process.env.MONGO_URI)
-        console.log("DB connected !!")
-    }   
-    catch(Exception) {
-        console.log("Exception: ", Exception)
-    }
+    await mongoose.connect(process.env.MONGO_URI);
+    console.log("DB connected !!");
 }
 
 module.exports = connectDB;

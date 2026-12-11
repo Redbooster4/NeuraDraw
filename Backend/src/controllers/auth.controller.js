@@ -1,12 +1,32 @@
 const userModel = require("../models/user.model")
 const sessionModel = require("../models/session.model")
-const otpModel = require("../models/otp.model")
 const jwt = require("jsonwebtoken")
-const crypto = require("crypto")
 const bcrypt = require("bcryptjs")
-const mongoose = require("mongoose")
-const sendEmail = require("../service/email.service")
-const { generateOTP, getOTP } = require("../utils/utils")
+
+const isProd = process.env.NODE_ENV === "production";
+
+function isHttpsRequest(req) {
+    return Boolean(req?.secure || req?.headers?.["x-forwarded-proto"] === "https");
+}
+
+function getRefreshCookieOptions(req) {
+    const secure = isProd && isHttpsRequest(req);
+    return {
+        httpOnly: true,
+        secure,
+        sameSite: secure ? "none" : "lax",
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+    };
+}
+
+function getClearCookieOptions(req) {
+    const secure = isProd && isHttpsRequest(req);
+    return {
+        httpOnly: true,
+        secure,
+        sameSite: secure ? "none" : "lax",
+    };
+}
 
 async function match(refreshToken, sessions) {
     let matchedSession = null;
@@ -25,34 +45,19 @@ async function match(refreshToken, sessions) {
     }
 }
 
-async function verifyEmail(req, res){
-    const {email, otp} = req.body
-    const pendingRecord = await otpModel.findOne({ email });
-    if(!pendingRecord){
-        return res.status(400).json({
-            "message": "Request expired, email not found"
-        })
-    }
-    const isOtpValid = await bcrypt.compare(otp, pendingRecord.otpHash);
-    if(!isOtpValid){
-        return res.status(400).json({
-            "message": "Invalid/Expired OTP"
-        })
-    }
-    const user = await userModel.create({
-        username: pendingRecord.username,
-        email: pendingRecord.email,
-        password: pendingRecord.passwordHash,
-        verified: true
-    })
-    await otpModel.deleteOne({ _id: pendingRecord._id})
-    return res.status(200).json({
-        "message": "User Created Successfully"
-    })
-}
-
 async function registerUser(req, res) {
-    const {username, email, password} = req.body
+    const body = req.body || {};
+    const username = typeof body.username === "string" ? body.username.trim() : "";
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const password = typeof body.password === "string" ? body.password : "";
+
+    if (!username || !email || !password) {
+        return res.status(400).json({ message: "Username, email, and password are required" });
+    }
+    if (password.length < 6) {
+        return res.status(400).json({ message: "Password must be at least 6 characters" });
+    }
+
     try {
         const userExists = await userModel.findOne({
             $or: [
@@ -66,87 +71,43 @@ async function registerUser(req, res) {
             })
         }
         const hashedpw = await bcrypt.hash(password, 10)
-        // INSTEAD USING GMAIL OTP BASED VERIFICATION
-        // THIS APPROACH IS MANUAL REFRESH TOKEN AND ACCESS TOKEN GENERATION 
-        // const refreshToken = jwt.sign({
-        //     id: user._id
-        // }, 
-        // process.env.JWT_SECRET, 
-        // {
-        //     expiresIn: "7d"
-        // })
-
-        // const HashedToken = await bcrypt.hash(refreshToken, 10)
-        // const session = await sessionModel.create({
-        //     user: user._id,
-        //     refreshTokenHash: HashedToken,
-        //     ip: req.ip,
-        //     userAgent: req.headers["user-agent"],
-        // })
-
-        // const accessToken = jwt.sign({
-        //     id: user._id,
-        //     sessionId: session._id
-        // }, 
-        // process.env.JWT_SECRET, 
-        // {
-        //     expiresIn: "15m"
-        // })
-
-        // res.cookie("refreshToken", refreshToken, {
-        //     httpOnly: true,
-        //     secure: true,
-        //     sameSite: "strict",
-        //     maxAge: 7 * 24 * 60 * 60 * 1000,
-        // })
-        const otp = generateOTP();
-        const html = getOTP(otp);
-        const otpHash = await bcrypt.hash(otp, 10);
-
-        await otpModel.deleteMany({ email });
-        const otp_entity = await otpModel.create({
-            email,
-            otpHash,
+        await userModel.create({
             username,
-            passwordHash: hashedpw,
-            createdAt: new Date()
-        });
-
-        await sendEmail(
             email,
-            "Verify your account",
-            "Your OTP code: ",
-            html,
-        );
-
+            password: hashedpw
+        });
         res.status(201).json({
-            "message": "OTP Entity Created Successfully",
-            "Entity": otp_entity,
-            //"token": accessToken,
+            message: "Account created successfully. You can now log in."
         })
     } catch (error) {
-        console.error("Register error name:", error.name);   // ← log these
-        console.error("Register error message:", error.message);
-        console.error("Register error stack:", error.stack);
+        if (error.code === 11000) {
+            return res.status(409).json({ message: "Username or email already exists" });
+        }
+        console.error("Register error:", error);
         res.status(500).json({ message: "Internal server error" });
     }
 }
 
 async function loginUser(req, res) {
-    const {identifier, password} = req.body
+    const { identifier, password } = req.body || {};
+
+    const normalizedIdentifier = typeof identifier === "string" ? identifier.trim() : "";
+    const emailLookup = normalizedIdentifier.toLowerCase();
+    if (!normalizedIdentifier || typeof password !== "string" || !password) {
+        return res.status(400).json({
+            "message": "Username/email and password are required"
+        })
+    }
 
     const user = await userModel.findOne({ 
         $or: [
-            {username: identifier},
-            {email: identifier}
+            {username: normalizedIdentifier},
+            {email: emailLookup}
         ]
      })
-    // console.log(user)
-    // console.log(identifier)
-    // console.log("Type:", typeof user?.verified);
-    if(!user || !user.verified) {
+    if(!user) {
         return res.status(400).json({
-            "message": "Invalid Email or not Verified"
+            "message": "Invalid username/email or password"
         })
     }
     const isMatch = await bcrypt.compare(password, user.password)
@@ -164,8 +125,8 @@ async function loginUser(req, res) {
     const session = await sessionModel.create({
         user: user._id,
         refreshTokenHash: HashedToken,
-        ip: req.ip,
-        userAgent: req.headers["user-agent"],
+        ip: req.ip || "unknown",
+        userAgent: req.headers["user-agent"] || "unknown",
     })
 
     const accessToken = jwt.sign({
@@ -177,15 +138,14 @@ async function loginUser(req, res) {
         expiresIn: "15m"
     })
 
-    res.cookie("refreshToken", refreshToken, {
-        httpOnly: true,
-        secure: true,
-        sameSite: "strict",
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-    })
+    res.cookie("refreshToken", refreshToken, getRefreshCookieOptions(req))
     res.status(201).json({
         "message": "Login Successful",
-        "user": user,
+        "user": {
+            _id: user._id,
+            username: user.username,
+            email: user.email,
+        },
         "token": accessToken
     })
 }
@@ -200,7 +160,12 @@ async function getUser(req, res) {
                 })
             }
             const decoded = jwt.verify(token, process.env.JWT_SECRET)
-            const user = await userModel.findById(decoded.id);
+            const user = await userModel.findById(decoded.id).select("-password");
+            if (!user) {
+                return res.status(404).json({
+                    "message": "User not found"
+                })
+            }
             return res.status(200).json({
                 "message": "User Found !!",
                 "user": user
@@ -214,7 +179,7 @@ async function getUser(req, res) {
 }
 
 async function getAccessToken(req, res) {
-    const token = req.cookies.refreshToken
+    const token = req.cookies?.refreshToken
 
     if(!token) {
         return res.status(401).json({
@@ -222,7 +187,14 @@ async function getAccessToken(req, res) {
                 })
     }
 
-    const decode = jwt.verify(token, process.env.JWT_SECRET)
+    let decode;
+    try {
+        decode = jwt.verify(token, process.env.JWT_SECRET)
+    } catch (err) {
+        return res.status(401).json({
+            "message": "Invalid or Expired Token"
+        })
+    }
     const sessions = await sessionModel.find({
         user: decode.id,
         revoked: false,
@@ -230,12 +202,13 @@ async function getAccessToken(req, res) {
 
     const matchedSession = await match(token, sessions)
     if (!matchedSession) {
-        return res.status(400).json({
+        return res.status(401).json({
             "message": "Session Not Found !!"
         });
     }
     const accessToken = jwt.sign({
-        id: decode.id
+        id: decode.id,
+        sessionId: matchedSession._id,
     }, 
     process.env.JWT_SECRET, 
     {
@@ -253,12 +226,7 @@ async function getAccessToken(req, res) {
     const newRefreshTokenHash = await bcrypt.hash(refreshToken, 10)
     matchedSession.refreshTokenHash = newRefreshTokenHash
     await matchedSession.save()
-    res.cookie("refreshToken", refreshToken, {
-        httpOnly: true,
-        secure: true,
-        sameSite: "strict",
-        maxAge: 7 * 24 * 60 * 60 * 1000
-    })
+    res.cookie("refreshToken", refreshToken, getRefreshCookieOptions(req))
 
     res.status(200).json({
         "message": "Access Token Generated",
@@ -267,34 +235,34 @@ async function getAccessToken(req, res) {
 }
 
 async function logoutUser(req, res) {
-    const refreshToken = req.cookies.refreshToken;
+    const refreshToken = req.cookies?.refreshToken;
 
     if(!refreshToken) {
-        return res.status(400).json({
-            "message": "Refresh Token Not Found !!"
+        return res.status(200).json({
+            "message": "Logout Success !!"
         })
     }
 
-    const decoded = jwt.verify(refreshToken, process.env.JWT_SECRET)
-    const sessions = await sessionModel.find({
-        user: decoded.id,
-        revoked: false,
-    })
-    const matchedSession = await match(refreshToken, sessions)
-    if (!matchedSession) {
-        return res.status(400).json({
-            "message": "Session Not Found !!"
-        });
+    try {
+        const decoded = jwt.verify(refreshToken, process.env.JWT_SECRET)
+        const sessions = await sessionModel.find({
+            user: decoded.id,
+            revoked: false,
+        })
+        const matchedSession = await match(refreshToken, sessions)
+        if (matchedSession) {
+            matchedSession.revoked = true
+            await matchedSession.save()
+        }
+    } catch (err) {
+        // Token is already invalid or expired; still clear the cookie below.
     }
 
-    matchedSession.revoked = true
-    await matchedSession.save()
-
-    res.clearCookie("refreshToken")
+    res.clearCookie("refreshToken", getClearCookieOptions(req))
 
     return res.status(200).json({
             "message": "Logout Success !!"
         })
 }
 
-module.exports = { registerUser, loginUser, getUser, getAccessToken, logoutUser, verifyEmail }
+module.exports = { registerUser, loginUser, getUser, getAccessToken, logoutUser }
