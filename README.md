@@ -1,166 +1,167 @@
 # NeuraDraw
 
-An AI-powered collaborative multi-user drawing application built with React, Vite, Express, Socket.IO, MongoDB, and Hugging Face Transformers.
+A real-time collaborative multiplayer drawing game with **AI doodle recognition** (Top-3 QuickDraw classifier on the backend **or** locally in a browser Web Worker), live named colored pen cursors, Party Mode (AI Pictionary), timelapse replay, and a handcrafted **Scribble Party** UI with Light & Dark themes.
 
 ## Features
 
-- **Real-time Collaborative Canvas**: Multi-user stroke broadcasting over Socket.IO (`drawing` events).
-- **Drawing Lobby & Rooms**: Create, browse, join, leave, and close shared rooms. Room codes let people join directly, and drawings stay within each room.
-- **AI Doodle Recognition**: Off by default; room hosts can enable or disable per-room doodle classification using `Xenova/quickdraw-mobilevit-small` locally on the backend via `@huggingface/transformers`.
-- **Drawing Tools**: Normal, Spray, Calligraphy, and Glow brushes, adjustable brush size (`1–80px`), color picker, eraser, canvas clear, and PNG export.
-- **Authentication**: Password-based registration and login, JWT access/refresh tokens, and session management stored in MongoDB.
+- **Real-time Collaborative Canvas (`1600×1000` logical, `3200×2000` backing):** Pointer Events with capture, `ResizeObserver` letterboxing so every screen size aligns identically, white-backed PNG export, and deterministic seeded Spray strokes.
+- **Drawing Tools:** Marker (`1`), Spray (`2`), Calligraphy Nib (`3`), and Glow (`4`) brushes shown as inline stroke previews, Eraser (`E`), Brush (`B`), size slider (`1–80px`, `[` `]`), ceramic paint-pot swatches, recent colors, custom color picker, and canvas clear with confirm dialog.
+- **Per-User Undo / Redo:** Server-backed stroke operation log with owner checks so `Ctrl/Cmd+Z` and `Ctrl/Cmd+Shift+Z` / `Ctrl/Cmd+Y` undo or redo **only your own** strokes without wiping friends' drawings.
+- **Live Named Pen Cursors:** Every peer hovering or drawing gets a distinct deterministically colored angled SVG pen (or eraser block) anchored to their exact logical pointer, with a live ink-color dot and drawing ripple.
+- **Top-3 AI Doodle Recognition ("The Guesser"):** Off by default; room hosts toggle recognition per room. Displays `#1` with an animated confidence bar plus `#2` and `#3` runner-up bars, last 5 guess stickers, expressive SVG pencil mascot states, and confetti when a new label scores `>= 80%`.
+  - **Server AI (default):** `Xenova/quickdraw-mobilevit-small` running in `Backend/`.
+  - **Browser Worker AI (optional):** Switch in the room overflow menu (**AI: Browser worker**) to run QuickDraw locally via WASM/WebGPU in a dedicated Web Worker — zero server RAM load!
+- **Party Mode (AI Pictionary):** Host starts timed rotating-drawer rounds (`1–5` rounds, `45/60/90s`). Drawer picks from 3 QuickDraw-compatible words (secret word sent strictly to the drawer), friends race to guess in chat with `"So close!"` hints, and **The Guesser** earns `+250` points if it spots the word at `>= 70%`. Includes live scoreboard and end-of-match podium.
+- **Room Chat & QR Invites:** Live room chat drawer (`Guesses & Chat`), 10-character uppercase hex room codes with paste-friendly tile input, direct share links, and scannable QR codes.
+- **Timelapse Replay & WebM Export:** Replay recorded strokes at `1× / 2× / 4×` speed with a scrub slider and export as **WebM** (when supported by the browser).
+- **Scribble Party UI & Dark Mode:** Daytime **Sky** and **Midnight Drafting Desk** dark mode (with zero-flash persistence), self-hosted **Fredoka**, **Nunito**, and **JetBrains Mono** fonts, optional WebAudio sound cues (off by default), interactive local Login scratch pad, and responsive layouts from `390×844` phones to `1920×1080` desktops.
+- **Authentication:** Registration, login, JWT access tokens (15m, carrying `username`), `httpOnly` rotating refresh cookies (7d), and MongoDB-backed session revocation.
 
 ## Tech Stack
 
-- **Frontend** (`Frontend/`): React 19, Vite 7, React Router DOM 7, Tailwind CSS 3, Axios, Socket.IO Client 4, Vitest, ESLint
-- **Backend** (`Backend/`): Node.js, Express 5, Socket.IO 4, Mongoose 9, `@huggingface/transformers`, `jsonwebtoken`, `bcryptjs`, `dotenv`
-- **Containerization**: Docker & Docker Compose (`Backend/Dockerfile`, `Backend/compose.yaml`)
+- **Frontend** (`Frontend/`): React 19, Vite 7, React Router DOM 7, **Tailwind CSS 4** (`@tailwindcss/vite`), **Base UI** (`@base-ui/react`), **Motion** (`motion/react`), Lucide icons, `input-otp`, `qrcode`, `canvas-confetti`, `@huggingface/transformers` (lazy Web Worker), Fontsource fonts, Axios, Socket.IO Client 4, Vitest, ESLint.
+- **Backend** (`Backend/`): Node.js (`>=20`), Express 5, Socket.IO 4, Mongoose 9, `sharp`, `@huggingface/transformers`, `jsonwebtoken`, `bcryptjs`, `cookie-parser`, `dotenv`.
+- **Containerization:** Docker & Docker Compose (`compose.yaml`, `Frontend/Dockerfile`, `Backend/Dockerfile`).
 
 ## Project Structure
 
 ```text
 NeuraDraw/
+├── compose.yaml                         # Full-stack local Docker Compose (mongo + backend + frontend)
 ├── Backend/
 │   ├── src/
-│   │   ├── app.js                  # Express app, CORS, middleware, auth routes
-│   │   ├── ai/sketch.js            # Whiteboard preprocessing and QuickDraw inference
-│   │   ├── controllers/
-│   │   │   └── auth.controller.js  # Registration, login, token & logout logic
-│   │   ├── db/
-│   │   │   └── db.js               # MongoDB connection
-│   │   ├── models/                 # Mongoose schemas (user, session)
-│   │   ├── routes/
-│   │   │   └── auth.routes.js      # /api/auth endpoints
+│   │   ├── app.js                       # Express app, trust proxy, CORS, /health, /api/auth
+│   │   ├── config/cors.js               # Origin allowlist (FRONTEND_ORIGIN + localhost dev)
+│   │   ├── ai/sketch.js                 # Whiteboard preprocessing + Top-3 QuickDraw inference
+│   │   ├── controllers/auth.controller.js # Register, login, refresh rotation, logout
+│   │   ├── db/db.js                     # MongoDB connection
+│   │   ├── models/                      # Mongoose schemas (user, session)
+│   │   ├── routes/auth.routes.js        # /api/auth endpoints
 │   │   └── sockets/
-│   │       ├── drawingSocket.js    # Lobby, room management, drawing & AI events
-│   │       └── snapshot.js         # Snapshot validation and room restoration
-│   ├── server.js                   # HTTP + Socket.IO entrypoint
+│   │       ├── drawingSocket.js         # Rooms, drawing, undo/redo, cursors, AI relay, chat & Party Mode
+│   │       ├── gameWords.js             # QuickDraw-compatible Party Mode words & guess matching
+│   │       └── snapshot.js              # PNG/JPEG snapshot validation & data URL restoration
+│   ├── test/
+│   │   ├── drawingSocket.test.js        # Room AI, snapshots, and race-condition tests
+│   │   ├── partyAndUndo.test.js         # Per-user undo/redo, cursors, Party Mode & AI scoring tests
+│   │   └── sketch.test.js               # Sketch preprocessing & snapshot validation tests
+│   ├── server.js                        # HTTP + Socket.IO entrypoint
 │   ├── Dockerfile
-│   ├── compose.yaml
 │   └── package.json
-├── Frontend/
-│   ├── src/
-│   │   ├── App.jsx                 # Login, lobby, and room routes
-│   │   ├── Login.jsx               # Login & registration flow
-│   │   ├── Lobby.jsx               # Create, browse, and join rooms
-│   │   ├── RoomPage.jsx            # Room controls and shared drawing canvas
-│   │   ├── DrawingApp.jsx          # Collaborative HTML5 canvas + AI toast
-│   │   ├── snapshot.js             # Bounded PNG export for Socket.IO
-│   │   ├── api.js                  # Backend URL configuration
-│   │   ├── socket.js                # Authenticated shared Socket.IO connection
-│   │   ├── TopBar.jsx              # Header & logout action
-│   │   └── components/
-│   │       └── PixelTrail.jsx      # Background visual effect
-│   ├── vite.config.js              # Dev server on port 5000
-│   ├── vitest.config.js
-│   └── package.json
-└── .github/workflows/              # CI workflows (pr-check, backend-test, frontend-build)
+└── Frontend/
+    ├── src/
+    │   ├── App.jsx                      # Routes: /, /login, /lobby, /room/:roomId, /dashboard
+    │   ├── Login.jsx                    # Split desktop DoodlePad + auth card (shy Guesser)
+    │   ├── Lobby.jsx                    # 10-tile hex code input, New room dialog, tilted sticker grid
+    │   ├── RoomPage.jsx                 # 100dvh room shell, slim top bar, menus & dialogs
+    │   ├── DrawingApp.jsx               # Canvas stage, cursors, shortcuts, local AI worker wiring
+    │   ├── components/
+    │   │   ├── Guesser.jsx              # Original SVG pencil mascot + Top-3 guess bubble + stickers
+    │   │   ├── ToolDock.jsx             # Desktop artist caddy / mobile compact dock / 2-col landscape
+    │   │   ├── RemoteCursors.jsx        # Per-user colored angled pen/eraser cursors + ink dot
+    │   │   ├── PartyOverlay.jsx         # Party HUD, word picker, podium, chat & guesses drawer
+    │   │   ├── ShareDialog.jsx          # Direct invite link + scannable QR code
+    │   │   ├── ReplayDialog.jsx         # Stroke timelapse replay + WebM export
+    │   │   ├── DoodlePad.jsx            # Local-only Login scratch pad
+    │   │   ├── ThemeToggle.jsx          # Tactile Sun/Moon light/dark mode switch
+    │   │   ├── BrushPreview.jsx         # Inline SVG stroke previews
+    │   │   ├── BrandMark.jsx            # NeuraDraw logo mark & wordmark
+    │   │   ├── TopBar.jsx               # Theme, sound & logout controls
+    │   │   └── ui/                      # Restyled Base UI primitives (Scribble Party tokens)
+    │   ├── hooks/                       # useCanvas, useRoomSocket, useLocalAiWorker, useTheme, useSound
+    │   ├── lib/                         # canvasMath, brushes, motion, sound, utils
+    │   ├── workers/quickdrawWorker.js   # Browser-side QuickDraw MobileViT Web Worker
+    │   ├── snapshot.js                  # Bounded binary PNG snapshot encoder
+    │   ├── api.js                       # VITE_API_URL resolver
+    │   └── socket.js                    # Shared authenticated Socket.IO client + refresh mutex
+    ├── COMPONENTS.md                    # Third-party UI component & dependency license log
+    ├── vercel.json                      # SPA rewrite rule for Vercel
+    ├── nginx.conf                       # SPA fallback & caching for Docker/Nginx
+    └── vite.config.js                   # Tailwind v4 plugin, @ alias, ES worker format, port 5000
 ```
 
 ## Prerequisites
 
-- **Node.js** 24 recommended. The locked Mongoose and Vite packages require Node 20.19+ on the 20.x line or 22.12+ on newer LTS lines.
-- **MongoDB** instance (local or MongoDB Atlas)
-- **Docker** (optional, for running the backend container)
+- **Node.js** `>=20` (24 recommended; Vite 7 and Mongoose 9 require Node `20.19+` or `22.12+`).
+- **MongoDB** (local Docker container or MongoDB Atlas).
+- **Docker** (optional, for running the full stack via Compose).
 
-## Local environment
+## Local Environment Variables
 
-Use the following settings in `Backend/.env`. Generate a separate local signing secret with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
+Create **`Backend/.env`** (generate a secret with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`):
 
 ```env
 NODE_ENV=development
 PORT=3000
 MONGO_URI=mongodb://127.0.0.1:27017/neuradraw
-JWT_SECRET=replace_with_the_generated_local_secret
+JWT_SECRET=replace_with_generated_secret
 FRONTEND_ORIGIN=http://localhost:5000
 HF_MODEL=Xenova/quickdraw-mobilevit-small
 HF_HOME=./.cache/huggingface
 ```
 
-Use the following public setting in `Frontend/.env`. Keep server secrets out of all `VITE_*` variables.
+Create **`Frontend/.env`**:
 
 ```env
 VITE_API_URL=http://localhost:3000
 ```
 
-Both files are ignored by Git. Run MongoDB locally or change `MONGO_URI` to a reachable instance. Restart the servers after changing their settings.
+Both `.env` files are gitignored. Never put server secrets in `VITE_*` variables.
 
-For deployment, set `FRONTEND_ORIGIN` in the backend environment to the frontend's public origin and set `VITE_API_URL` when building the frontend to the backend URL. The frontend defaults to `http://localhost:3000` for local development.
+## Running Locally
 
-## Getting Started
+### Option A — Local Node + MongoDB in Docker
 
-### 1. Backend Setup
-
-```bash
-cd Backend
-npm install
-```
-
-Start the backend server:
+Start MongoDB once:
 
 ```bash
-# Development (with nodemon)
-npm run dev
-
-# Production
-npm start
+docker run -d --name neuradraw-mongo -p 127.0.0.1:27017:27017 -v neuradraw_mongo_data:/data/db mongo:7
+# Later restarts: docker start neuradraw-mongo
 ```
 
-The backend listens on `PORT` (default `3000`). Note that `Backend/src/app.js` configures CORS for `http://localhost:5000`, `http://localhost:5173`, and `http://localhost:3001`.
-
-### 2. Frontend Setup
-
-In a separate terminal:
+Start Backend and Frontend in separate terminals:
 
 ```bash
-cd Frontend
-npm install
-npm run dev
+cd Backend && npm ci && npm run dev
 ```
-
-Vite starts the frontend on `http://localhost:5000` (configured in `Frontend/vite.config.js`). Open it in your browser—it redirects `/` to `/login` and connects to the backend at `http://localhost:3000` by default.
-
-### QuickDraw check
-
-Run `npm run test:ai` in `Backend/` to check the image pipeline with three test sketches. The first run needs internet access to fetch the model unless its files are already in `HF_HOME`. Subsequent runs use the cache. Drawings are processed on the backend.
-
-Create a room and choose **Enable AI Enhancement** as host. Draw one object at a time and use **Clear all** between objects. The classifier sees the entire board and predicts one of the model's 345 labels. See the [backend review](BACKEND_REVIEW.md) for measurements and limitations.
-
-### Running Full Stack with Docker Compose
-
-From the repository root:
 
 ```bash
-docker compose --env-file Backend/.env --env-file Frontend/.env up --build
+cd Frontend && npm ci && npm run dev
 ```
 
-- Frontend is served at `http://localhost:5000` (configured with SPA fallback in `Frontend/nginx.conf`).
-- Backend API & Socket.IO are exposed at `http://localhost:3000` (`GET /health` for readiness checks).
+Open **`http://localhost:5000`**.
 
-### Split Cloud Deployment (Vercel/Netlify + Render/Railway/Fly)
+### Option B — Full Stack via Docker Compose
 
-1. **Backend (`Backend/`)**:
-   - Deploy with `Backend/Dockerfile` or Node 24 (`npm ci --omit=dev && npm start`).
-   - Set `NODE_ENV=production`, `MONGO_URI`, `JWT_SECRET`, and `FRONTEND_ORIGIN` (comma-separated allowed frontend URLs).
-   - Point platform health checks to `GET /health`.
-2. **Frontend (`Frontend/`)**:
-   - Build with `VITE_API_URL` set to your public backend URL (`npm ci && npm run build`).
-   - SPA routing fallbacks are included for Vercel (`Frontend/vercel.json`), Netlify/Render/Cloudflare Pages (`Frontend/public/_redirects`), and Nginx (`Frontend/nginx.conf`).
-
-### Running Backend with Docker
+From the repository root (stop any host process on ports `3000`/`5000` first):
 
 ```bash
-cd Backend
-docker compose up --build
+JWT_SECRET=your_strong_random_secret docker compose up --build
 ```
 
-Or build and run the Dockerfile directly:
+- Frontend (Nginx): **`http://localhost:5000`**
+- Backend & Socket.IO: **`http://localhost:3000`** (`GET /health`)
+- Persistent volumes: `mongo_data` (database) and `hf_cache` (HuggingFace model cache)
 
-```bash
-cd Backend
-docker build -t neuradraw-backend .
-docker run -p 3000:3000 --env-file .env neuradraw-backend
-```
+## Cloud Deployment (Vercel + Render)
+
+> `compose.yaml` is only for local Docker / self-hosted VPS setups — Vercel and Render build `Frontend/` and `Backend/` directly.
+
+### Vercel (`Frontend/`)
+- **Root Directory:** `Frontend` *(capital `F`)*
+- **Framework Preset:** `Vite` (`npm run build` → `dist`)
+- **Env Var:** `VITE_API_URL=https://<your-render-service>.onrender.com` *(no trailing slash; redeploy after changing)*
+- SPA rewrites are configured in `Frontend/vercel.json`.
+- *Note:* `@huggingface/transformers` emits a lazy-loaded ORT WASM asset (~26 MB) used only when a user switches to **AI: Browser worker**.
+
+### Render (`Backend/`)
+- **Root Directory:** `Backend` *(capital `B`)*
+- **Node Version:** `20+`
+- **Build Command:** `npm ci --omit=dev`
+- **Start Command:** `npm start`
+- **Health Check Path:** `/health`
+- **Env Vars:** `NODE_ENV=production`, `MONGO_URI` (Atlas URI allowing Render IPs), `JWT_SECRET`, `FRONTEND_ORIGIN=https://<your-vercel-app>.vercel.app` *(no trailing slash; comma-separated for multiple origins)*.
+- *Free-tier tip:* On 512 MB RAM instances, server-side MobileViT inference can hit OOM on first load. Users can toggle **Overflow → AI: Browser worker** inside any room to run AI client-side instead.
 
 ## API & Socket Reference
 
@@ -168,36 +169,45 @@ docker run -p 3000:3000 --env-file .env neuradraw-backend
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `POST` | `/api/auth/register` | Create an account with a username, email, and password |
-| `POST` | `/api/auth/login` | Authenticate user and issue JWT tokens |
-| `POST` | `/api/auth/getUser` | Fetch authenticated user details |
-| `POST` | `/api/auth/getToken` | Refresh access token |
-| `POST` | `/api/auth/logout` | Invalidate session and log out |
+| `POST` | `/api/auth/register` | Create an account (`username`, `email`, `password`) |
+| `POST` | `/api/auth/login` | Authenticate, set `httpOnly` refresh cookie, return access JWT |
+| `POST` | `/api/auth/getUser` | Fetch authenticated user (`Authorization: Bearer <token>`) |
+| `POST` | `/api/auth/getToken` | Rotate refresh cookie and issue a new 15m access JWT |
+| `POST` | `/api/auth/logout` | Revoke session and clear refresh cookie |
+| `GET` | `/health` | Readiness check (`200` when MongoDB connected, `503` otherwise) |
 
 ### Socket.IO Events
 
-- `lobby:list` / `lobby:rooms`: Request and receive the active room list.
-- `room:create` / `room:join`: Create a room or join it with its room code. Rooms allow up to 20 participants.
-- `room:leave` / `room:close`: Leave a room or close it as its host.
-- `room:ai_toggle`: Enable or disable AI doodle recognition for a room. Only the host can change this setting.
-- `drawing` *(client ↔ server)*: Broadcasts stroke segments (`prevPoint`, `currentPoint`, `color`, `brushSize`, `brushType`, `isEraser`) to connected clients.
-- Drawing and clear events are scoped to the active room. New members receive the latest canvas snapshot.
-- `stroke_completed` *(client → server)* sends `{ roomId, imageSnapshot }` after a stroke with at least one segment. The browser sends a binary PNG. The server also accepts older PNG and JPEG data URLs within the snapshot limits. Deploy the backend before updating the frontend.
-- `ai_prediction` *(server → room)* returns `{ roomId, predictions }` when AI is enabled. Blank boards return an empty list. A model failure also includes an `error` message.
+- **Lobby & rooms:** `lobby:list`, `lobby:rooms`, `room:create`, `room:join` (returns `room`, `isHost`, `snapshot`, `strokes`, `party`, `userId`), `room:leave`, `room:close`, `room:closed`, `room:member_count`.
+- **Canvas sync & tools:** `drawing` (`prevPoint`, `currentPoint`, `color`, `brushSize`, `brushType`, `isEraser`, optional `seed`, optional `strokeId`), `room:clear_canvas` / `room:canvas_cleared`, `room:undo` / `room:redo` / `room:board_sync`.
+- **Live cursors:** `cursor:move` (volatile relay with `username`, `x`, `y`, `color`, `isEraser`, `isDrawing`), `cursor:leave`.
+- **AI recognition:** `room:ai_toggle` / `room:ai_state`, `stroke_completed` (`{ roomId, imageSnapshot, skipServerAi? }`), `ai:client_prediction` (relays verified browser-worker top-3 predictions), `ai_prediction` (`{ roomId, predictions, error? }`, top 3).
+- **Chat & Party Mode:** `chat:message`, `chat:hint`, `party:start` / `party:stop`, `party:choose_word`, `party:word_choices`, `party:secret_word`, `party:state`.
 
-Active rooms and their canvas snapshots are held in backend memory. Restarting the backend closes rooms and clears their canvases.
+Active rooms, stroke logs, scores, and snapshots live in backend memory; restarting the backend clears active rooms.
+
+## Keyboard Shortcuts (Inside a Room)
+
+| Key | Action |
+| --- | --- |
+| `B` | Brush |
+| `E` | Eraser |
+| `1`–`4` | Marker, Spray, Nib, Glow |
+| `[` / `]` | Decrease / increase brush size |
+| `Ctrl/Cmd+Z` | Undo your last stroke |
+| `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` | Redo your undone stroke |
 
 ## Scripts
 
 **Backend (`Backend/`):**
 - `npm run dev` — Start server with `nodemon`
 - `npm start` — Start server with `node server.js`
-- `npm test` — Offline preprocessing and Socket.IO tests
-- `npm run test:ai` — Real QuickDraw model checks
+- `npm test` — Offline unit, snapshot, cursor, undo/redo, and Party Mode Socket.IO tests (`15` tests)
+- `npm run test:ai` — Real QuickDraw model smoke test
 
 **Frontend (`Frontend/`):**
 - `npm run dev` / `npm start` — Start Vite dev server (port `5000`)
-- `npm run build` — Build production bundle to `dist/`
+- `npm run build` — Production build to `dist/`
 - `npm run preview` — Preview production build
 - `npm run lint` — Run ESLint
-- `npm test` — Run Vitest (`vitest run`)
+- `npm test` — Run Vitest (`8` tests)
