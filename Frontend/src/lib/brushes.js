@@ -153,3 +153,31 @@ export function exportCanvasWithWhiteBg(canvas, format = "image/png") {
   ctx.drawImage(canvas, 0, 0);
   return exportCanvas.toDataURL(format, 1.0);
 }
+
+export function replayStrokesToContext(ctx, strokes, logicalWidth = 1600, logicalHeight = 1000, backingScale = 2) {
+  if (!ctx) return;
+  ctx.save();
+  ctx.globalCompositeOperation = "source-over";
+  ctx.clearRect(0, 0, logicalWidth, logicalHeight);
+  ctx.restore();
+
+  if (!Array.isArray(strokes)) return;
+  for (let s = 0; s < strokes.length; s += 1) {
+    const segs = strokes[s]?.segments;
+    if (!Array.isArray(segs)) continue;
+    for (let i = 0; i < segs.length; i += 1) {
+      const seg = segs[i];
+      if (!seg?.currentPoint) continue;
+      applyBrushSegment(ctx, {
+        brushType: seg.brushType,
+        prevPoint: seg.prevPoint,
+        currentPoint: seg.currentPoint,
+        brushSize: seg.brushSize,
+        color: seg.color,
+        isEraser: seg.isEraser,
+        seed: seg.seed ?? 0,
+        backingScale,
+      });
+    }
+  }
+}

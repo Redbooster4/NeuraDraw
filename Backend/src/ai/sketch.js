@@ -124,11 +124,23 @@ async function classifySketch(snapshot) {
   const image = await prepareSketchImage(snapshot);
   if (!image) return [];
   const classifier = await getClassifier();
-  const [top] = await classifier(image, { top_k: 1 });
-  if (typeof top?.label !== "string" || !Number.isFinite(top.score) || top.score < 0 || top.score > 1) {
+  const raw = await classifier(image, { top_k: 3 });
+  const list = Array.isArray(raw) ? raw : [];
+  const predictions = list
+    .filter(
+      (item) =>
+        typeof item?.label === "string" &&
+        Number.isFinite(item.score) &&
+        item.score >= 0 &&
+        item.score <= 1
+    )
+    .slice(0, 3)
+    .map(({ label, score }) => ({ label, score }));
+
+  if (predictions.length === 0) {
     throw new Error("Invalid image classifier output");
   }
-  return [{ label: top.label, score: top.score }];
+  return predictions;
 }
 
 module.exports = { prepareSketchImage, classifySketch };

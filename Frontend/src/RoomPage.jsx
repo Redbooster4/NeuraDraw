@@ -1,14 +1,19 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import axios from "axios";
 import {
   ArrowLeft,
   Check,
   Copy,
+  Cpu,
   Download,
+  Film,
+  Gamepad2,
   LogOut,
+  MessageSquare,
   Moon,
   MoreHorizontal,
+  QrCode,
   Sun,
   Trash2,
   TriangleAlert,
@@ -25,6 +30,14 @@ import { useTheme } from "@/hooks/useTheme";
 import DrawingApp from "./DrawingApp";
 import { Guesser } from "@/components/Guesser";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { ShareDialog } from "@/components/ShareDialog";
+import { ReplayDialog } from "@/components/ReplayDialog";
+import {
+  PartyHud,
+  PartyPodiumDialog,
+  PartyStartDialog,
+  WordPickerDialog,
+} from "@/components/PartyOverlay";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -38,6 +51,8 @@ import {
 import { AlertDialog, AlertDialogClose, AlertDialogContent } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
 
+const AI_ENGINE_KEY = "neuradraw:aiEngine";
+
 function RoomPage() {
   const { roomId: routeRoomId = "" } = useParams();
   const roomId = routeRoomId.toUpperCase();
@@ -50,13 +65,30 @@ function RoomPage() {
   const [room, setRoom] = useState(null);
   const [memberCount, setMemberCount] = useState(0);
   const [isHost, setIsHost] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState(null);
   const [aiEnabled, setAiEnabled] = useState(false);
   const [isJoined, setIsJoined] = useState(false);
   const [isAIToggling, setIsAIToggling] = useState(false);
+  const [strokes, setStrokes] = useState([]);
+  const [party, setParty] = useState(null);
+  const [wordChoices, setWordChoices] = useState([]);
+  const [secretWord, setSecretWord] = useState("");
+  const [aiEngine, setAiEngine] = useState(() => {
+    try {
+      return localStorage.getItem(AI_ENGINE_KEY) === "local" ? "local" : "server";
+    } catch {
+      return "server";
+    }
+  });
+
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [replayOpen, setReplayOpen] = useState(false);
+  const [partyStartOpen, setPartyStartOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const socket = getSocket();
@@ -65,11 +97,23 @@ function RoomPage() {
     if (update.room) setRoom(update.room);
     if (typeof update.memberCount === "number") setMemberCount(update.memberCount);
     if (typeof update.isHost === "boolean") setIsHost(update.isHost);
+    if (update.currentUserId !== undefined) setCurrentUserId(update.currentUserId);
     if (typeof update.aiEnabled === "boolean") setAiEnabled(update.aiEnabled);
     if (typeof update.isJoined === "boolean") setIsJoined(update.isJoined);
     if (typeof update.isAIToggling === "boolean") setIsAIToggling(update.isAIToggling);
+    if (Array.isArray(update.strokes)) setStrokes(update.strokes);
+    if (update.party !== undefined) setParty(update.party);
+    if (Array.isArray(update.wordChoices)) setWordChoices(update.wordChoices);
+    if (typeof update.secretWord === "string") setSecretWord(update.secretWord);
     if (update.room) setError("");
   }, []);
+
+  // Auto-open chat drawer when Party Mode starts.
+  useEffect(() => {
+    if (party?.mode === "party" && party?.phase === "drawing") {
+      setChatOpen(true);
+    }
+  }, [party?.mode, party?.phase]);
 
   const handleRoomError = useCallback((message) => {
     if (!message || message === "websocket error" || message === "xhr poll error") {
@@ -131,6 +175,26 @@ function RoomPage() {
     }
   };
 
+  const handleToggleAiEngine = () => {
+    const next = aiEngine === "local" ? "server" : "local";
+    setAiEngine(next);
+    try {
+      localStorage.setItem(AI_ENGINE_KEY, next);
+    } catch {
+      // Ignore storage error.
+    }
+    playSound("click");
+    toast({
+      title: next === "local" ? "AI Engine: Browser Worker" : "AI Engine: Server",
+      description:
+        next === "local"
+          ? "Runs QuickDraw locally in your browser (zero server RAM)."
+          : "Uses the backend QuickDraw classifier.",
+      variant: "ai",
+      duration: 2800,
+    });
+  };
+
   const handleCopyCode = async () => {
     try {
       await navigator.clipboard.writeText(roomId);
@@ -162,6 +226,8 @@ function RoomPage() {
 
   const activeMembers = memberCount || room?.memberCount || 0;
   const maxMembers = room?.maxMembers || 20;
+  const isPartyActive = party?.mode === "party";
+  const isDrawer = Boolean(party?.drawerId && party.drawerId === currentUserId);
 
   return (
     <main className="sky-tabletop flex h-[100dvh] w-full flex-col gap-2 overflow-hidden p-2 sm:p-3">
@@ -196,7 +262,7 @@ function RoomPage() {
             onClick={handleCopyCode}
             aria-label={`Copy room code ${roomId}`}
             title="Copy room code"
-            className="hidden lg:inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-[10px] border-[2.5px] border-frame bg-paper-warm px-2.5 font-mono text-xs font-bold tracking-wider text-ink hover:bg-sun-wash"
+            className="hidden xl:inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-[10px] border-[2.5px] border-frame bg-paper-warm px-2.5 font-mono text-xs font-bold tracking-wider text-ink hover:bg-sun-wash"
           >
             <span>{roomId}</span>
             {copied ? (
@@ -207,7 +273,7 @@ function RoomPage() {
           </button>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {/* Live seat count */}
           <Badge variant="paper" className="tabular-nums">
             <Users className="h-3.5 w-3.5" strokeWidth={2.5} />
@@ -215,6 +281,46 @@ function RoomPage() {
               {activeMembers}/{maxMembers}
             </span>
           </Badge>
+
+          {/* Party Mode trigger (Host) */}
+          {isHost && !isPartyActive && !error && (
+            <Button
+              variant="sun"
+              size="sm"
+              disabled={!isJoined}
+              onClick={() => setPartyStartOpen(true)}
+              className="hidden lg:inline-flex"
+            >
+              <Gamepad2 className="h-4 w-4" strokeWidth={2.6} />
+              <span>Party</span>
+            </Button>
+          )}
+
+          {/* Share / QR Invite */}
+          <Button
+            variant="paper"
+            size="icon"
+            disabled={Boolean(error)}
+            onClick={() => setShareOpen(true)}
+            aria-label="Invite with QR code"
+            title="Invite with QR code"
+            className="hidden sm:inline-flex"
+          >
+            <QrCode className="h-4 w-4" strokeWidth={2.6} />
+          </Button>
+
+          {/* Chat & Guesses toggle */}
+          <Button
+            variant={chatOpen ? "ocean" : "paper"}
+            size="icon"
+            disabled={!isJoined || Boolean(error)}
+            onClick={() => setChatOpen((v) => !v)}
+            aria-label={chatOpen ? "Hide chat" : "Open chat"}
+            aria-pressed={chatOpen}
+            title="Chat & guesses"
+          >
+            <MessageSquare className="h-4 w-4" strokeWidth={2.6} />
+          </Button>
 
           {/* AI Guesser Switch (host) or read-only status (peer) */}
           {isHost ? (
@@ -240,8 +346,8 @@ function RoomPage() {
             </Badge>
           )}
 
-          {/* Theme Toggle (desktop/tablet inline; also inside overflow menu on phones) */}
-          <ThemeToggle compact className="hidden sm:inline-flex" onToggleSound={() => playSound("click")} />
+          {/* Theme Toggle */}
+          <ThemeToggle compact className="hidden md:inline-flex" onToggleSound={() => playSound("click")} />
 
           {/* Export PNG */}
           <Button
@@ -251,7 +357,7 @@ function RoomPage() {
             disabled={!isJoined}
             aria-label="Save PNG"
             title="Save PNG with white background"
-            className="hidden md:inline-flex"
+            className="hidden xl:inline-flex"
           >
             <Download className="h-4 w-4" strokeWidth={2.6} />
             <span>Save PNG</span>
@@ -267,13 +373,32 @@ function RoomPage() {
               }
             />
             <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => setShareOpen(true)} disabled={Boolean(error)}>
+                <QrCode className="h-4 w-4" strokeWidth={2.5} />
+                <span>Invite / QR code</span>
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={handleCopyCode}>
                 <Copy className="h-4 w-4" strokeWidth={2.5} />
                 <span>Copy code ({roomId})</span>
               </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setReplayOpen(true)} disabled={!isJoined}>
+                <Film className="h-4 w-4" strokeWidth={2.5} />
+                <span>Timelapse replay</span>
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={handleExportPNG} disabled={!isJoined}>
                 <Download className="h-4 w-4" strokeWidth={2.5} />
                 <span>Save PNG</span>
+              </DropdownMenuItem>
+              {isHost && !isPartyActive && (
+                <DropdownMenuItem onClick={() => setPartyStartOpen(true)} disabled={!isJoined}>
+                  <Gamepad2 className="h-4 w-4" strokeWidth={2.5} />
+                  <span>Start Party Mode</span>
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={handleToggleAiEngine}>
+                <Cpu className="h-4 w-4" strokeWidth={2.5} />
+                <span>AI: {aiEngine === "local" ? "Browser worker" : "Server"}</span>
               </DropdownMenuItem>
               {isHost && (
                 <DropdownMenuItem
@@ -331,6 +456,17 @@ function RoomPage() {
         </div>
       </header>
 
+      {/* Party Mode HUD (only visible when Party Mode is active) */}
+      {isPartyActive && !error && (
+        <PartyHud
+          party={party}
+          secretWord={secretWord}
+          isDrawer={isDrawer}
+          isHost={isHost}
+          onStopParty={() => drawingRef.current?.stopParty()}
+        />
+      )}
+
       {/* Main Room Stage */}
       <section className="relative flex min-h-0 flex-1 items-stretch justify-center overflow-hidden">
         {error ? (
@@ -356,6 +492,9 @@ function RoomPage() {
           <DrawingApp
             ref={drawingRef}
             roomId={roomId}
+            aiEngine={aiEngine}
+            chatOpen={chatOpen}
+            onCloseChat={() => setChatOpen(false)}
             onRoomState={handleRoomState}
             onRoomError={handleRoomError}
             onRoomClosed={handleRoomClosed}
@@ -364,6 +503,36 @@ function RoomPage() {
           />
         )}
       </section>
+
+      {/* Dialogs */}
+      <ShareDialog
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+        roomId={roomId}
+        roomName={room?.name}
+        onCopied={(title) => toast({ title, variant: "success", duration: 2000 })}
+      />
+
+      <ReplayDialog open={replayOpen} onOpenChange={setReplayOpen} strokes={strokes} />
+
+      <PartyStartDialog
+        open={partyStartOpen}
+        onOpenChange={setPartyStartOpen}
+        onStart={(opts) => drawingRef.current?.startParty(opts)}
+      />
+
+      <WordPickerDialog
+        choices={wordChoices}
+        onChoose={(word) => drawingRef.current?.chooseWord(word)}
+      />
+
+      <PartyPodiumDialog
+        party={party}
+        isHost={isHost}
+        onPlayAgain={() => setPartyStartOpen(true)}
+        onBackToFree={() => drawingRef.current?.stopParty()}
+        onWatchReplay={() => setReplayOpen(true)}
+      />
 
       {/* Confirm Clear Dialog */}
       <AlertDialog open={confirmClearOpen} onOpenChange={setConfirmClearOpen}>

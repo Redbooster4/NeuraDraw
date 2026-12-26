@@ -35,6 +35,7 @@ function ConfidenceTicker({ value }) {
 export function Guesser({
   state = "idle",
   guess = null,
+  topPredictions = [],
   recentGuesses = [],
   celebrationCount = 0,
   message = "",
@@ -187,6 +188,34 @@ export function Guesser({
               </div>
               <ConfidenceTicker value={pct} />
             </div>
+            {topPredictions.length > 1 && !compact && (
+              <div className="mt-0.5 flex flex-col gap-1 border-t-2 border-[#1B1B1F]/15 pt-1.5">
+                {topPredictions.slice(1, 3).map((alt, i) => (
+                  <div key={alt.rawLabel} className="flex items-center gap-1.5 text-[11px] font-bold">
+                    <span className="max-w-[82px] truncate font-display leading-none opacity-85">
+                      #{i + 2} {alt.label}
+                    </span>
+                    <div
+                      aria-hidden="true"
+                      className="h-1.5 flex-1 overflow-hidden rounded-full border border-[#1B1B1F]/40 bg-canvas-paper/90"
+                    >
+                      <motion.div
+                        initial={reduced ? { scaleX: alt.confidence / 100 } : { scaleX: 0 }}
+                        animate={{ scaleX: alt.confidence / 100 }}
+                        transition={{ duration: 0.4, delay: i * 0.06 }}
+                        className={cn(
+                          "h-full origin-left rounded-full",
+                          highConf ? "bg-[#1B1B1F]/70" : "bg-ocean"
+                        )}
+                      />
+                    </div>
+                    <span className="font-mono text-[10px] tabular-nums opacity-85">
+                      {alt.confidence}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         );
       }

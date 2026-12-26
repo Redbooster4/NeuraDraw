@@ -4,14 +4,27 @@ import { LoaderCircle, RefreshCw, Smartphone, X } from "lucide-react";
 import { BRUSH_TYPES, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE } from "@/lib/brushes";
 import { useCanvas } from "@/hooks/useCanvas";
 import { useRoomSocket } from "@/hooks/useRoomSocket";
+import { useLocalAiWorker } from "@/hooks/useLocalAiWorker";
 import { ToolDock } from "@/components/ToolDock";
 import { Guesser } from "@/components/Guesser";
+import { RemoteCursors } from "@/components/RemoteCursors";
+import { RoomChatPanel } from "@/components/PartyOverlay";
 import { Button } from "@/components/ui/button";
 
 const ROTATE_HINT_KEY = "neuradraw:hideRotateHint";
 
 const DrawingApp = forwardRef(function DrawingApp(
-  { roomId, onRoomState, onRoomError, onRoomClosed, onAuthExpired, onPlaySound },
+  {
+    roomId,
+    aiEngine = "server",
+    chatOpen = false,
+    onCloseChat,
+    onRoomState,
+    onRoomError,
+    onRoomClosed,
+    onAuthExpired,
+    onPlaySound,
+  },
   ref
 ) {
   const [color, setColor] = useState("#1B1B1F");
@@ -26,8 +39,14 @@ const DrawingApp = forwardRef(function DrawingApp(
     }
   });
 
-  // Wire canvas first so room socket receives refs cleanly.
   const socketApiHolder = useRef(null);
+  const aiEngineRef = useRef(aiEngine);
+  aiEngineRef.current = aiEngine;
+  const colorRef = useRef(color);
+  colorRef.current = color;
+  const eraserRef = useRef(isEraser);
+  eraserRef.current = isEraser;
+  const localClassifyRef = useRef(null);
 
   const handleStrokeStart = useCallback(() => {
     socketApiHolder.current?.cancelPendingSnapshot();
@@ -38,9 +57,18 @@ const DrawingApp = forwardRef(function DrawingApp(
   }, []);
 
   const handleStrokeEnd = useCallback(({ hadSegments }) => {
-    if (hadSegments) {
-      socketApiHolder.current?.submitSnapshot();
+    if (!hadSegments) return;
+    const api = socketApiHolder.current;
+    const useLocal = aiEngineRef.current === "local" && api?.isAIEnabled;
+    api?.submitSnapshot({ skipServerAi: useLocal });
+    if (useLocal && canvasRefObj.current) {
+      api.setIsAnalyzing(true);
+      localClassifyRef.current?.(canvasRefObj.current);
     }
+  }, []);
+
+  const handleCursorMove = useCallback((point, isDrawingNow = false) => {
+    socketApiHolder.current?.emitCursor(point, colorRef.current, eraserRef.current, isDrawingNow);
   }, []);
 
   const {
@@ -61,7 +89,11 @@ const DrawingApp = forwardRef(function DrawingApp(
     onStrokeStart: handleStrokeStart,
     onStrokeSegment: handleStrokeSegment,
     onStrokeEnd: handleStrokeEnd,
+    onCursorMove: handleCursorMove,
   });
+
+  const canvasRefObj = useRef(null);
+  canvasRefObj.current = canvasRef.current;
 
   const roomSocket = useRoomSocket({
     roomId,
@@ -75,6 +107,19 @@ const DrawingApp = forwardRef(function DrawingApp(
 
   socketApiHolder.current = roomSocket;
 
+  const localAi = useLocalAiWorker({
+    enabled: aiEngine === "local" && roomSocket.isAIEnabled,
+    onResult: (msg) => {
+      if (msg.error) {
+        roomSocket.publishClientPredictions([], msg.error);
+      } else {
+        roomSocket.publishClientPredictions(msg.predictions || []);
+      }
+    },
+  });
+
+  localClassifyRef.current = localAi.classifyCanvas;
+
   useEffect(() => {
     roomSocket.registerLocalStrokeActive(isActivelyDrawing);
   }, [roomSocket, isActivelyDrawing]);
@@ -85,27 +130,53 @@ const DrawingApp = forwardRef(function DrawingApp(
       clearCanvas: () => roomSocket.clearRoomCanvas(),
       exportPNG: () => exportPNG("neuradraw"),
       toggleAI: () => roomSocket.toggleAI(),
+      undo: () => roomSocket.undoStroke(),
+      redo: () => roomSocket.redoStroke(),
+      startParty: (opts) => roomSocket.startParty(opts),
+      stopParty: () => roomSocket.stopParty(),
+      chooseWord: (word) => roomSocket.chooseWord(word),
+      sendChat: (text) => roomSocket.sendChat(text),
     }),
     [roomSocket, exportPNG]
   );
 
-  // Sync live AI/host controls back to RoomPage header when needed.
+  // Sync live room metadata back to RoomPage header & dialogs.
   useEffect(() => {
     onRoomState?.({
       isJoined: roomSocket.isJoined,
       isHost: roomSocket.isHost,
+      currentUserId: roomSocket.currentUserId,
       aiEnabled: roomSocket.isAIEnabled,
       isAIToggling: roomSocket.isAIToggling,
       aiError: roomSocket.aiError,
+      strokes: roomSocket.strokes,
+      party: roomSocket.party,
+      wordChoices: roomSocket.wordChoices,
+      secretWord: roomSocket.secretWord,
+      localAiStatus: localAi.localAiStatus,
+      localAiProgress: localAi.localAiProgress,
     });
   }, [
     onRoomState,
     roomSocket.isJoined,
     roomSocket.isHost,
+    roomSocket.currentUserId,
     roomSocket.isAIEnabled,
     roomSocket.isAIToggling,
     roomSocket.aiError,
+    roomSocket.strokes,
+    roomSocket.party,
+    roomSocket.wordChoices,
+    roomSocket.secretWord,
+    localAi.localAiStatus,
+    localAi.localAiProgress,
   ]);
+
+  const isPartyDrawing =
+    roomSocket.party?.mode === "party" && roomSocket.party?.phase === "drawing";
+  const isCurrentDrawer =
+    !isPartyDrawing || roomSocket.party?.drawerId === roomSocket.currentUserId;
+  const canDraw = roomSocket.isJoined && isCurrentDrawer;
 
   // Keyboard shortcuts (ignored while typing in form controls).
   useEffect(() => {
@@ -115,6 +186,20 @@ const DrawingApp = forwardRef(function DrawingApp(
       if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
         return;
       }
+
+      // Per-user Undo / Redo
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        if (event.shiftKey) roomSocket.redoStroke();
+        else roomSocket.undoStroke();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") {
+        event.preventDefault();
+        roomSocket.redoStroke();
+        return;
+      }
+
       if (event.metaKey || event.ctrlKey || event.altKey) return;
 
       const key = event.key.toLowerCase();
@@ -141,7 +226,7 @@ const DrawingApp = forwardRef(function DrawingApp(
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onPlaySound]);
+  }, [onPlaySound, roomSocket]);
 
   const dismissRotateHint = () => {
     setShowRotateHint(false);
@@ -154,9 +239,9 @@ const DrawingApp = forwardRef(function DrawingApp(
 
   const guesserState = !roomSocket.isAIEnabled
     ? "asleep"
-    : roomSocket.aiError
+    : roomSocket.aiError || (aiEngine === "local" && localAi.localAiStatus === "error")
       ? "unavailable"
-      : roomSocket.isAnalyzing
+      : roomSocket.isAnalyzing || (aiEngine === "local" && localAi.localAiStatus === "loading")
         ? "thinking"
         : roomSocket.guess
           ? "guessed"
@@ -164,11 +249,15 @@ const DrawingApp = forwardRef(function DrawingApp(
 
   const guesserMessage = !roomSocket.isAIEnabled
     ? ""
-    : roomSocket.aiError
-      ? roomSocket.aiError
-      : roomSocket.noGuessYet
-        ? "Not sure yet — add a line"
-        : "";
+    : aiEngine === "local" && localAi.localAiStatus === "loading"
+      ? `Loading local AI (${localAi.localAiProgress}%)`
+      : aiEngine === "local" && localAi.localAiError
+        ? localAi.localAiError
+        : roomSocket.aiError
+          ? roomSocket.aiError
+          : roomSocket.noGuessYet
+            ? "Not sure yet — add a line"
+            : "";
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col gap-2 overflow-hidden md:flex-row md:items-center md:gap-3">
@@ -184,7 +273,12 @@ const DrawingApp = forwardRef(function DrawingApp(
           >
             <LoaderCircle className="h-4 w-4 animate-spin" strokeWidth={2.75} />
             <span>Reconnecting to room…</span>
-            <Button variant="paper" size="sm" onClick={roomSocket.retryConnect} className="min-h-[34px] px-2.5 text-xs">
+            <Button
+              variant="paper"
+              size="sm"
+              onClick={roomSocket.retryConnect}
+              className="min-h-[34px] px-2.5 text-xs"
+            >
               <RefreshCw className="h-3.5 w-3.5" strokeWidth={2.75} />
               Retry
             </Button>
@@ -215,6 +309,7 @@ const DrawingApp = forwardRef(function DrawingApp(
         <Guesser
           state={guesserState}
           guess={roomSocket.guess}
+          topPredictions={roomSocket.topPredictions}
           recentGuesses={roomSocket.recentGuesses}
           celebrationCount={roomSocket.celebrationCount}
           message={guesserMessage}
@@ -224,7 +319,7 @@ const DrawingApp = forwardRef(function DrawingApp(
         />
       </div>
 
-      {/* Left Tool Dock (desktop) — mobile dock renders below canvas */}
+      {/* Left Tool Dock (desktop) */}
       <div className="hidden md:flex max-h-full min-h-0 shrink-0 items-center self-stretch">
         <ToolDock
           color={color}
@@ -235,11 +330,15 @@ const DrawingApp = forwardRef(function DrawingApp(
           onBrushTypeChange={setBrushType}
           isEraser={isEraser}
           onSetEraser={setIsEraser}
+          canUndo={roomSocket.canUndo && canDraw}
+          canRedo={roomSocket.canRedo && canDraw}
+          onUndo={roomSocket.undoStroke}
+          onRedo={roomSocket.redoStroke}
           onToolSound={() => onPlaySound?.("click")}
         />
       </div>
 
-      {/* Center Paper Canvas Container — NEVER animated with scale/translate during drawing */}
+      {/* Center Paper Canvas Container — NEVER animated during drawing */}
       <div
         ref={containerRef}
         className="relative flex h-full min-h-0 min-w-0 flex-1 items-center justify-center self-stretch p-1 sm:p-2"
@@ -252,18 +351,32 @@ const DrawingApp = forwardRef(function DrawingApp(
             ref={canvasRef}
             aria-label="Shared drawing canvas"
             className="block h-full w-full cursor-crosshair touch-none"
-            style={{ pointerEvents: roomSocket.isJoined ? "auto" : "none" }}
+            style={{ pointerEvents: canDraw ? "auto" : "none" }}
             {...pointerHandlers}
           />
+          <RemoteCursors cursors={roomSocket.remoteCursors} />
           <div
             ref={cursorRingRef}
             aria-hidden="true"
-            className="pointer-events-none absolute left-0 top-0 rounded-full opacity-0"
+            className="pointer-events-none absolute left-0 top-0 flex items-center justify-center rounded-full opacity-0"
             style={{
               border: isEraser ? "2px dashed #1B1B1F" : "2px solid #1B1B1F",
               backgroundColor: isEraser ? "rgba(255,255,255,0.55)" : "transparent",
             }}
-          />
+          >
+            {!isEraser && (
+              <span
+                className="h-1.5 w-1.5 rounded-full border border-[#FFFFFF]/80"
+                style={{ backgroundColor: color }}
+              />
+            )}
+          </div>
+
+          {isPartyDrawing && !isCurrentDrawer && (
+            <div className="pointer-events-none absolute left-3 top-3 rounded-[8px] border-2 border-[#1B1B1F] bg-sun px-2.5 py-1 font-display text-xs font-bold text-on-accent shadow-toy-xs">
+              Watching {roomSocket.party?.drawerName} draw
+            </div>
+          )}
 
           {!roomSocket.isJoined && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-canvas-paper/92">
@@ -274,14 +387,19 @@ const DrawingApp = forwardRef(function DrawingApp(
         </div>
       </div>
 
-      {/* Desktop Right Guesser Sidebar */}
+      {/* Desktop Right Guesser Sidebar (hidden when Chat drawer is open on compact laptops) */}
       <aside
         aria-label="AI Guesser"
-        className="hidden md:flex w-[170px] lg:w-[216px] shrink-0 flex-col items-center justify-center gap-3 self-center"
+        className={
+          chatOpen
+            ? "hidden xl:flex w-[196px] shrink-0 flex-col items-center justify-center gap-3 self-center"
+            : "hidden md:flex w-[176px] lg:w-[220px] shrink-0 flex-col items-center justify-center gap-3 self-center"
+        }
       >
         <Guesser
           state={guesserState}
           guess={roomSocket.guess}
+          topPredictions={roomSocket.topPredictions}
           recentGuesses={roomSocket.recentGuesses}
           celebrationCount={roomSocket.celebrationCount}
           message={guesserMessage}
@@ -289,6 +407,34 @@ const DrawingApp = forwardRef(function DrawingApp(
           lookAt={isActivelyDrawing() ? { x: -1, y: 0.2 } : null}
         />
       </aside>
+
+      {/* Optional Room Chat & Party Guesses Drawer */}
+      <div className="hidden md:flex h-full min-h-0 shrink-0 items-stretch">
+        <RoomChatPanel
+          open={chatOpen}
+          onClose={onCloseChat}
+          messages={roomSocket.chatMessages}
+          hint={roomSocket.chatHint}
+          scores={roomSocket.party?.scores || []}
+          isParty={roomSocket.party?.mode === "party"}
+          onSend={roomSocket.sendChat}
+        />
+      </div>
+
+      {/* Mobile Chat Slide-Over */}
+      {chatOpen && (
+        <div className="fixed inset-x-2 bottom-[74px] top-[64px] z-[75] flex justify-end md:hidden">
+          <RoomChatPanel
+            open={chatOpen}
+            onClose={onCloseChat}
+            messages={roomSocket.chatMessages}
+            hint={roomSocket.chatHint}
+            scores={roomSocket.party?.scores || []}
+            isParty={roomSocket.party?.mode === "party"}
+            onSend={roomSocket.sendChat}
+          />
+        </div>
+      )}
 
       {/* Mobile Bottom Tool Dock */}
       <div className="md:hidden">
@@ -301,6 +447,10 @@ const DrawingApp = forwardRef(function DrawingApp(
           onBrushTypeChange={setBrushType}
           isEraser={isEraser}
           onSetEraser={setIsEraser}
+          canUndo={roomSocket.canUndo && canDraw}
+          canRedo={roomSocket.canRedo && canDraw}
+          onUndo={roomSocket.undoStroke}
+          onRedo={roomSocket.redoStroke}
           onToolSound={() => onPlaySound?.("click")}
         />
       </div>

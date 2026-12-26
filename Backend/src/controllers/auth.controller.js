@@ -131,6 +131,7 @@ async function loginUser(req, res) {
 
     const accessToken = jwt.sign({
         id: user._id,
+        username: user.username,
         sessionId: session._id
     }, 
     process.env.JWT_SECRET, 
@@ -206,8 +207,10 @@ async function getAccessToken(req, res) {
             "message": "Session Not Found !!"
         });
     }
+    const existingUser = await userModel.findById(decode.id).select("username").lean();
     const accessToken = jwt.sign({
         id: decode.id,
+        username: existingUser?.username || decode.username,
         sessionId: matchedSession._id,
     }, 
     process.env.JWT_SECRET, 

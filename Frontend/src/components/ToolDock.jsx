@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { motion } from "motion/react";
-import { Eraser, Paintbrush, Palette, Plus, SlidersHorizontal } from "lucide-react";
+import { Eraser, Paintbrush, Palette, Plus, Redo2, SlidersHorizontal, Undo2 } from "lucide-react";
 import { BRUSH_TYPES, DEFAULT_PAINT_POTS, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE } from "@/lib/brushes";
 import { SPRING_BOUNCY, SPRING_TACTILE } from "@/lib/motion";
 import { cn } from "@/lib/utils";
@@ -136,6 +136,10 @@ export function ToolDock({
   onBrushTypeChange,
   isEraser,
   onSetEraser,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
   onToolSound,
 }) {
   const [recentColors, setRecentColors] = useState(() => loadRecentColors());
@@ -169,7 +173,7 @@ export function ToolDock({
         aria-label="Drawing tools"
         className="hidden md:flex max-h-full w-[92px] shrink-0 flex-col items-center gap-2.5 self-center rounded-[14px] border-[3px] border-frame bg-paper p-2.5 shadow-toy-md [@media(max-height:560px)]:w-[114px] [@media(max-height:560px)]:gap-2 [@media(max-height:560px)]:p-2"
       >
-        {/* Brush / Eraser toggle with shared spring pill inside soft recess */}
+        {/* Brush / Eraser toggle + Undo/Redo */}
         <div className="flex w-full flex-col gap-1.5 rounded-[10px] bg-paper-edge/65 p-1 [@media(max-height:560px)]:flex-row">
           <Tooltip content="Brush" shortcut="B">
             <motion.button
@@ -225,6 +229,34 @@ export function ToolDock({
             </motion.button>
           </Tooltip>
         </div>
+
+        {/* Per-user Undo / Redo */}
+        {(onUndo || onRedo) && (
+          <div className="grid w-full grid-cols-2 gap-1 [@media(max-height:560px)]:hidden">
+            <Tooltip content="Undo your stroke" shortcut="Ctrl+Z">
+              <button
+                type="button"
+                onClick={onUndo}
+                disabled={!canUndo}
+                aria-label="Undo"
+                className="flex h-[36px] cursor-pointer items-center justify-center rounded-[8px] border-2 border-frame bg-paper-warm text-ink shadow-toy-xs hover:bg-sun-wash disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+              >
+                <Undo2 className="h-4 w-4" strokeWidth={2.6} />
+              </button>
+            </Tooltip>
+            <Tooltip content="Redo" shortcut="Ctrl+Y">
+              <button
+                type="button"
+                onClick={onRedo}
+                disabled={!canRedo}
+                aria-label="Redo"
+                className="flex h-[36px] cursor-pointer items-center justify-center rounded-[8px] border-2 border-frame bg-paper-warm text-ink shadow-toy-xs hover:bg-sun-wash disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+              >
+                <Redo2 className="h-4 w-4" strokeWidth={2.6} />
+              </button>
+            </Tooltip>
+          </div>
+        )}
 
         {/* 4 Brush Types shown as animated stroke previews on crisp mini paper swatches */}
         <div
@@ -486,6 +518,19 @@ export function ToolDock({
             />
           </PopoverContent>
         </Popover>
+
+        {/* Mobile quick Undo */}
+        {onUndo && (
+          <button
+            type="button"
+            onClick={onUndo}
+            disabled={!canUndo}
+            aria-label="Undo"
+            className="inline-flex h-[44px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-[10px] border-2 border-frame bg-paper-warm text-ink shadow-toy-xs disabled:opacity-40"
+          >
+            <Undo2 className="h-4 w-4" strokeWidth={2.6} />
+          </button>
+        )}
 
         {/* Paint Pots Tray */}
         <Popover>

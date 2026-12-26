@@ -10,6 +10,13 @@ import {
 } from "@/lib/canvasMath";
 import { applyBrushSegment, exportCanvasWithWhiteBg } from "@/lib/brushes";
 
+function createStrokeId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+  }
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export function useCanvas({
   color,
   brushSize,
@@ -19,6 +26,7 @@ export function useCanvas({
   onStrokeSegment,
   onStrokeStart,
   onStrokeEnd,
+  onCursorMove,
 }) {
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
@@ -27,13 +35,14 @@ export function useCanvas({
 
   const isDrawingRef = useRef(false);
   const activePointerIdRef = useRef(null);
+  const activeStrokeIdRef = useRef(null);
   const lastPointRef = useRef(null);
   const hasSegmentsRef = useRef(false);
+  const lastCursorSentRef = useRef(0);
 
   const [displaySize, setDisplaySize] = useState({ width: 800, height: 500 });
   const [displayScale, setDisplayScale] = useState(0.5);
 
-  // Initialize fixed 1600x1000 logical space backed by 3200x2000 pixels.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -47,7 +56,6 @@ export function useCanvas({
     ctxRef.current = ctx;
   }, []);
 
-  // Letterbox fit using ResizeObserver without ever resizing the backing buffer.
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return undefined;
@@ -94,7 +102,6 @@ export function useCanvas({
   const handlePointerDown = useCallback(
     (event) => {
       if (!enabled) return;
-      // Primary mouse button or first touch/pen pointer only.
       if (event.pointerType === "mouse" && event.button !== 0) return;
       if (activePointerIdRef.current !== null && activePointerIdRef.current !== event.pointerId) return;
 
@@ -112,15 +119,16 @@ export function useCanvas({
       const rect = canvas.getBoundingClientRect();
       const point = clientToLogical(event.clientX, event.clientY, rect, { clamp: true });
       const seed = nextStrokeSeed();
+      const strokeId = createStrokeId();
 
       activePointerIdRef.current = event.pointerId;
+      activeStrokeIdRef.current = strokeId;
       isDrawingRef.current = true;
       hasSegmentsRef.current = false;
       lastPointRef.current = point;
 
-      onStrokeStart?.();
+      onStrokeStart?.({ strokeId });
 
-      // Draw initial tap mark immediately in logical space.
       applyBrushSegment(ctx, {
         brushType,
         prevPoint: null,
@@ -140,6 +148,7 @@ export function useCanvas({
         brushType,
         isEraser,
         seed,
+        strokeId,
       });
 
       if (event.pointerType === "mouse") {
@@ -153,9 +162,20 @@ export function useCanvas({
     (event) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const point = clientToLogical(event.clientX, event.clientY, rect, { clamp: true });
 
       if (event.pointerType === "mouse") {
         updateCursorRing(event.clientX, event.clientY, enabled);
+      }
+
+      // Throttled live named cursor broadcast (~30Hz max)
+      if (onCursorMove) {
+        const now = performance.now();
+        if (now - lastCursorSentRef.current >= 28) {
+          lastCursorSentRef.current = now;
+          onCursorMove(point, isDrawingRef.current);
+        }
       }
 
       if (!isDrawingRef.current || activePointerIdRef.current !== event.pointerId) return;
@@ -163,8 +183,6 @@ export function useCanvas({
       if (!ctx) return;
 
       event.preventDefault();
-      const rect = canvas.getBoundingClientRect();
-      const point = clientToLogical(event.clientX, event.clientY, rect, { clamp: true });
       const prevPoint = lastPointRef.current;
       if (!prevPoint) {
         lastPointRef.current = point;
@@ -172,6 +190,7 @@ export function useCanvas({
       }
 
       const seed = nextStrokeSeed();
+      const strokeId = activeStrokeIdRef.current;
       if (!hasSegmentsRef.current) {
         hasSegmentsRef.current = true;
       }
@@ -195,11 +214,12 @@ export function useCanvas({
         brushType,
         isEraser,
         seed,
+        strokeId,
       });
 
       lastPointRef.current = point;
     },
-    [enabled, brushType, brushSize, color, isEraser, onStrokeSegment, updateCursorRing]
+    [enabled, brushType, brushSize, color, isEraser, onStrokeSegment, onCursorMove, updateCursorRing]
   );
 
   const finishStroke = useCallback(
@@ -221,14 +241,20 @@ export function useCanvas({
       }
 
       const hadSegments = hasSegmentsRef.current;
+      const strokeId = activeStrokeIdRef.current;
+      const finalPoint = lastPointRef.current;
       isDrawingRef.current = false;
       activePointerIdRef.current = null;
+      activeStrokeIdRef.current = null;
       lastPointRef.current = null;
       hasSegmentsRef.current = false;
 
-      onStrokeEnd?.({ hadSegments });
+      if (finalPoint && onCursorMove) {
+        onCursorMove(finalPoint, false);
+      }
+      onStrokeEnd?.({ hadSegments, strokeId });
     },
-    [onStrokeEnd]
+    [onStrokeEnd, onCursorMove]
   );
 
   const handlePointerLeave = useCallback(
