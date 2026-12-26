@@ -1,15 +1,294 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
 
-/* Your base structural overrides remain here */
-html,
-body,
-#root {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
-  background-color: #0E0C1A;
+/* ============================================================================
+   Scribble Party Theme Tokens — Light (Daytime Sky) & Dark (Midnight Drafting Desk)
+   Drawing paper ALWAYS stays crisp white (#FFFFFF) so strokes, PNG exports,
+   and AI QuickDraw guesses remain identical across both themes.
+   ============================================================================ */
+
+:root,
+:root[data-theme="light"] {
+  --nd-sky: #7CCBFF;
+  --nd-sky-deep: #5CB4EE;
+  --nd-sky-tint: #9CD8FF;
+  --nd-paper: #FFFFFF;
+  --nd-paper-warm: #FFFDF7;
+  --nd-paper-edge: #EAE7DF;
+  --nd-ink: #1B1B1F;
+  --nd-frame: #1B1B1F;
+  --nd-shadow: #1B1B1F;
+  --nd-on-accent: #1B1B1F;
+  --nd-on-ocean: #FFFFFF;
+
+  --nd-canvas-paper: #FFFFFF;
+  --nd-canvas-frame: #1B1B1F;
+  --nd-canvas-shadow: #1B1B1F;
+
+  --nd-sun: #FFD23F;
+  --nd-sun-press: #F2BE1A;
+  --nd-tomato: #FF5A4E;
+  --nd-tomato-press: #E64236;
+  --nd-leaf: #3CCB7F;
+  --nd-leaf-press: #2BB26A;
+  --nd-tangerine: #FF9F1C;
+  --nd-tangerine-press: #E58609;
+  --nd-ocean: #1267D6;
+  --nd-ocean-press: #0E54B0;
+  --nd-ocean-ink: #1267D6;
+
+  /* Accessible text-only semantic helpers (>= 4.5:1 on paper) */
+  --nd-ink-muted: #4A4A55;
+  --nd-tomato-ink: #B42318;
+  --nd-leaf-ink: #146C43;
+  --nd-tangerine-ink: #9A4A00;
+
+  /* Soft inline tint washes */
+  --nd-tomato-wash: #FFE7E4;
+  --nd-leaf-wash: #E3F9EC;
+  --nd-tangerine-wash: #FFF0D9;
+  --nd-sun-wash: #FFF6CC;
+
+  /* Tooltip surface */
+  --nd-tooltip-bg: #1B1B1F;
+  --nd-tooltip-fg: #FFFFFF;
+  --nd-tooltip-border: #1B1B1F;
+
+  --nd-backdrop: rgba(27, 27, 31, 0.55);
+  --nd-scribble-url: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='0 0 240 240' fill='none'%3E%3Cpath d='M18 42c10-14 26-14 34 0s24 14 34 0' stroke='%235CB4EE' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='146' cy='46' r='11' stroke='%235CB4EE' stroke-width='3' stroke-dasharray='5 6' stroke-linecap='round'/%3E%3Cpath d='M196 28l18 10-10 18-18-10 10-18z' stroke='%235CB4EE' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M32 126c14-18 32 8 18 22s-26-4-10-18' stroke='%235CB4EE' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M110 118l44-16-14 30-10-8-20-6z' stroke='%235CB4EE' stroke-width='2.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M194 134c0-10 18-10 18 0s-18 10-18 20h18' stroke='%235CB4EE' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M26 208l24-12 6 20-30-8z' stroke='%235CB4EE' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M118 204c8-10 16-10 24 0s16 10 24 0' stroke='%235CB4EE' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='212' cy='206' r='5' fill='%235CB4EE'/%3E%3Ccircle cx='96' cy='82' r='4' fill='%235CB4EE'/%3E%3Ccircle cx='172' cy='172' r='3.5' fill='%235CB4EE'/%3E%3C/svg%3E");
+}
+
+:root[data-theme="dark"] {
+  --nd-sky: #132232;
+  --nd-sky-deep: #1D354D;
+  --nd-sky-tint: #25415E;
+  --nd-paper: #1C2E41;
+  --nd-paper-warm: #24394F;
+  --nd-paper-edge: #2E4660;
+  --nd-ink: #F4F6F9;
+  --nd-frame: #4B6B8C;
+  --nd-shadow: #081018;
+  --nd-on-accent: #14181F;
+  --nd-on-ocean: #FFFFFF;
+
+  --nd-canvas-paper: #FFFFFF;
+  --nd-canvas-frame: #0A131C;
+  --nd-canvas-shadow: #081018;
+
+  --nd-sun: #FFD23F;
+  --nd-sun-press: #F2BE1A;
+  --nd-tomato: #FF6B5E;
+  --nd-tomato-press: #ED5548;
+  --nd-leaf: #3FD485;
+  --nd-leaf-press: #2FC073;
+  --nd-tangerine: #FFA82E;
+  --nd-tangerine-press: #EE9518;
+  --nd-ocean: #1764D0;
+  --nd-ocean-press: #1252AD;
+  --nd-ocean-ink: #78B7FF;
+
+  /* Accessible text-only semantic helpers (>= 6.5:1 on dark paper) */
+  --nd-ink-muted: #B5C5D8;
+  --nd-tomato-ink: #FF9A91;
+  --nd-leaf-ink: #6EE7A8;
+  --nd-tangerine-ink: #FFC168;
+
+  /* Rich matte inline tint washes */
+  --nd-tomato-wash: #3C2229;
+  --nd-leaf-wash: #17382F;
+  --nd-tangerine-wash: #3B2D1B;
+  --nd-sun-wash: #39321C;
+
+  /* Tooltip surface */
+  --nd-tooltip-bg: #0A131C;
+  --nd-tooltip-fg: #F4F6F9;
+  --nd-tooltip-border: #4B6B8C;
+
+  --nd-backdrop: rgba(8, 16, 24, 0.72);
+  --nd-scribble-url: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='0 0 240 240' fill='none'%3E%3Cpath d='M18 42c10-14 26-14 34 0s24 14 34 0' stroke='%23203A54' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='146' cy='46' r='11' stroke='%23203A54' stroke-width='3' stroke-dasharray='5 6' stroke-linecap='round'/%3E%3Cpath d='M196 28l18 10-10 18-18-10 10-18z' stroke='%23203A54' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M32 126c14-18 32 8 18 22s-26-4-10-18' stroke='%23203A54' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M110 118l44-16-14 30-10-8-20-6z' stroke='%23203A54' stroke-width='2.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M194 134c0-10 18-10 18 0s-18 10-18 20h18' stroke='%23203A54' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M26 208l24-12 6 20-30-8z' stroke='%23203A54' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M118 204c8-10 16-10 24 0s16 10 24 0' stroke='%23203A54' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='212' cy='206' r='5' fill='%23203A54'/%3E%3Ccircle cx='96' cy='82' r='4' fill='%23203A54'/%3E%3Ccircle cx='172' cy='172' r='3.5' fill='%23203A54'/%3E%3C/svg%3E");
+}
+
+@theme inline {
+  --color-sky: var(--nd-sky);
+  --color-sky-deep: var(--nd-sky-deep);
+  --color-sky-tint: var(--nd-sky-tint);
+  --color-paper: var(--nd-paper);
+  --color-paper-warm: var(--nd-paper-warm);
+  --color-paper-edge: var(--nd-paper-edge);
+  --color-ink: var(--nd-ink);
+  --color-frame: var(--nd-frame);
+  --color-shadow: var(--nd-shadow);
+  --color-on-accent: var(--nd-on-accent);
+  --color-on-ocean: var(--nd-on-ocean);
+  --color-canvas-paper: var(--nd-canvas-paper);
+  --color-canvas-frame: var(--nd-canvas-frame);
+
+  --color-sun: var(--nd-sun);
+  --color-sun-press: var(--nd-sun-press);
+  --color-tomato: var(--nd-tomato);
+  --color-tomato-press: var(--nd-tomato-press);
+  --color-leaf: var(--nd-leaf);
+  --color-leaf-press: var(--nd-leaf-press);
+  --color-tangerine: var(--nd-tangerine);
+  --color-tangerine-press: var(--nd-tangerine-press);
+  --color-ocean: var(--nd-ocean);
+  --color-ocean-press: var(--nd-ocean-press);
+  --color-ocean-ink: var(--nd-ocean-ink);
+
+  --color-ink-muted: var(--nd-ink-muted);
+  --color-tomato-ink: var(--nd-tomato-ink);
+  --color-leaf-ink: var(--nd-leaf-ink);
+  --color-tangerine-ink: var(--nd-tangerine-ink);
+
+  --color-tomato-wash: var(--nd-tomato-wash);
+  --color-leaf-wash: var(--nd-leaf-wash);
+  --color-tangerine-wash: var(--nd-tangerine-wash);
+  --color-sun-wash: var(--nd-sun-wash);
+
+  --color-tooltip-bg: var(--nd-tooltip-bg);
+  --color-tooltip-fg: var(--nd-tooltip-fg);
+  --color-tooltip-border: var(--nd-tooltip-border);
+  --color-backdrop: var(--nd-backdrop);
+
+  /* Self-hosted typography */
+  --font-display: "Fredoka", ui-rounded, system-ui, sans-serif;
+  --font-sans: "Nunito", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* Shape & elevation tokens */
+  --radius-toy: 12px;
+  --radius-tile: 10px;
+  --radius-chip: 8px;
+
+  --shadow-toy-xs: 2px 2px 0px var(--nd-shadow);
+  --shadow-toy-sm: 3px 3px 0px var(--nd-shadow);
+  --shadow-toy-md: 5px 5px 0px var(--nd-shadow);
+  --shadow-toy-lg: 7px 7px 0px var(--nd-shadow);
+  --shadow-toy-hover: 4px 4px 0px var(--nd-shadow);
+  --shadow-canvas: 7px 7px 0px var(--nd-canvas-shadow);
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    min-height: 100%;
+    background-color: var(--nd-sky);
+    color: var(--nd-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    color: var(--nd-ink);
+  }
+
+  button,
+  [role="button"],
+  a {
+    touch-action: manipulation;
+  }
+
+  /* High-contrast accessible focus ring visible on both light & dark themes */
+  :focus-visible {
+    outline: 3px solid var(--nd-ocean-ink);
+    outline-offset: 2px;
+  }
+}
+
+/* Original static low-contrast hand-drawn scribble tile for tabletop surfaces.
+   Switches smoothly between daytime Sky and Midnight Drafting Desk.
+   Never placed beneath the white drawing paper. */
+.sky-tabletop {
+  background-color: var(--nd-sky);
+  background-image: var(--nd-scribble-url);
+  background-repeat: repeat;
+  background-size: 240px 240px;
+  transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Crisp desk-sheet border for white drawing canvases (stays true white paper) */
+.canvas-sheet {
+  background-color: var(--nd-canvas-paper);
+  border: 3px solid var(--nd-canvas-frame);
+  border-radius: 12px;
+  box-shadow: var(--shadow-canvas);
+}
+
+/* Tactile tabletop press mechanic */
+.toy-pressable {
+  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 90ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.toy-pressable:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-toy-hover);
+}
+
+.toy-pressable:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: 0px 0px 0px var(--nd-shadow);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .toy-pressable:hover:not(:disabled),
+  .toy-pressable:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* Gentle breathing dots for AI thinking bubble */
+@keyframes nd-dot-bounce {
+  0%,
+  80%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  40% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+.nd-thinking-dot {
+  animation: nd-dot-bounce 0.9s infinite cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nd-thinking-dot:nth-child(2) {
+  animation-delay: 0.14s;
+}
+
+.nd-thinking-dot:nth-child(3) {
+  animation-delay: 0.28s;
 }

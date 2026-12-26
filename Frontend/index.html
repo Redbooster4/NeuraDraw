@@ -2,10 +2,24 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <script src="https://unpkg.com/ml5@1/dist/ml5.js"></script>
-    <link rel="icon" type="image/svg+xml" href="/resized.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AI Drawing App</title>
+    <link rel="icon" type="image/png" href="/resized.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#7CCBFF" />
+    <title>NeuraDraw</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("neuradraw:theme");
+          var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var theme = saved === "dark" || saved === "light" ? saved : (prefersDark ? "dark" : "light");
+          document.documentElement.setAttribute("data-theme", theme);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", theme === "dark" ? "#132232" : "#7CCBFF");
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

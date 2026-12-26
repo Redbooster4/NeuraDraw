@@ -1,78 +1,64 @@
-require("dotenv").config();
 const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
-const { pipeline, RawImage } = require("@huggingface/transformers");
+const { readSnapshot, snapshotUrl } = require("./snapshot");
+const { classifySketch } = require("../ai/sketch");
 
 const rooms = new Map();
-const userStrokes = new Map();
 const MAX_ROOM_NAME_LENGTH = 40;
 const MAX_ROOM_MEMBERS = 20;
-const MAX_SNAPSHOT_LENGTH = 5_000_000;
-const MODEL_ID = process.env.HF_MODEL || "Xenova/quickdraw-mobilevit-small";
-let classifierPromise = null;
+const BRUSH_TYPES = new Set(["normal", "spray", "calligraphy", "glow"]);
 
-function getClassifier() {
-  if (!classifierPromise) {
-    classifierPromise = pipeline("image-classification", MODEL_ID).catch((error) => {
-      classifierPromise = null;
-      throw error;
-    });
-  }
-  return classifierPromise;
+function readPoint(point) {
+  if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) return null;
+  return { x: point.x, y: point.y };
 }
 
-async function prepareSketchImage(blob) {
-  const gray = (await RawImage.fromBlob(blob)).grayscale();
-  const { width, height, data } = gray;
+function readSegment(data) {
+  if (!data || !BRUSH_TYPES.has(data.brushType) || typeof data.isEraser !== "boolean") return null;
+  if (!Number.isInteger(data.brushSize) || data.brushSize < 1 || data.brushSize > 80) return null;
+  if (typeof data.color !== "string" || !/^#[0-9a-f]{6}$/i.test(data.color)) return null;
+  const prevPoint = readPoint(data.prevPoint);
+  const currentPoint = readPoint(data.currentPoint);
+  if (!currentPoint || (data.prevPoint != null && !prevPoint)) return null;
+  const { color, brushSize, brushType, isEraser } = data;
+  return { prevPoint, currentPoint, color, brushSize, brushType, isEraser };
+}
 
-  let sum = 0;
-  for (let i = 0; i < data.length; i += 1) {
-    sum += data[i];
-  }
-  const mean = data.length > 0 ? sum / data.length : 0;
-  const shouldInvert = mean > 127;
+function cancelPrediction(room) {
+  room.pending = null;
+  if (room.submission) room.submission.analyze = false;
+}
 
-  const normalized = new Uint8ClampedArray(data.length);
-  let minX = width;
-  let minY = height;
-  let maxX = -1;
-  let maxY = -1;
+function clearBoard(room) {
+  room.snapshot = null;
+  room.drawers.clear();
+  room.submission = null;
+  room.pending = null;
+}
 
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const idx = y * width + x;
-      const val = shouldInvert ? 255 - data[idx] : data[idx];
-      normalized[idx] = val;
-      if (val > 25) {
-        if (x < minX) minX = x;
-        if (y < minY) minY = y;
-        if (x > maxX) maxX = x;
-        if (y > maxY) maxY = y;
+// A cold model load may span several strokes. Keep only the newest waiting
+// snapshot and never publish a result after a clear, close or AI toggle.
+async function predictLatest(io, room, classify) {
+  if (room.analyzing) return;
+  room.analyzing = true;
+  try {
+    while (room.pending) {
+      const snapshot = room.pending;
+      let result;
+      try {
+        const predictions = await classify(snapshot);
+        result = { predictions };
+      } catch (error) {
+        console.error("Doodle recognition failed:", error.message);
+        result = { predictions: [], error: "AI recognition is unavailable. Try drawing again." };
       }
+      if (room.pending !== snapshot) continue;
+      room.pending = null;
+      io.to(room.channel).emit("ai_prediction", { roomId: room.id, ...result });
     }
+  } finally {
+    room.analyzing = false;
   }
-
-  if (maxX < minX || maxY < minY) {
-    return new RawImage(normalized, width, height, 1);
-  }
-
-  const boxW = maxX - minX + 1;
-  const boxH = maxY - minY + 1;
-  const side = Math.max(boxW, boxH);
-  const pad = Math.max(4, Math.round(side * 0.15));
-  const squareSize = side + pad * 2;
-  const squareData = new Uint8ClampedArray(squareSize * squareSize);
-  const offsetX = Math.floor((squareSize - boxW) / 2);
-  const offsetY = Math.floor((squareSize - boxH) / 2);
-
-  for (let y = 0; y < boxH; y += 1) {
-    for (let x = 0; x < boxW; x += 1) {
-      squareData[(offsetY + y) * squareSize + (offsetX + x)] =
-        normalized[(minY + y) * width + (minX + x)];
-    }
-  }
-
-  return new RawImage(squareData, squareSize, squareSize, 1);
 }
 
 function reply(ack, result) {
@@ -129,12 +115,12 @@ async function leaveActiveRoom(socket, io) {
   if (!roomId) return;
 
   socket.data.activeRoomId = null;
-  userStrokes.delete(socket.id);
 
   const room = rooms.get(roomId);
   if (!room) return;
 
   room.members.delete(socket.id);
+  room.drawers.delete(socket.id);
   await socket.leave(room.channel);
 
   if (room.hostUserId === socket.data.userId) {
@@ -143,6 +129,7 @@ async function leaveActiveRoom(socket, io) {
   }
 
   if (room.members.size === 0) {
+    clearBoard(room);
     rooms.delete(roomId);
   } else {
     broadcastRoomStatus(io, room);
@@ -151,7 +138,7 @@ async function leaveActiveRoom(socket, io) {
   broadcastRoomList(io);
 }
 
-module.exports = function (io) {
+module.exports = function (io, classify = classifySketch) {
   io.use((socket, next) => {
     const token = socket.handshake.auth?.token;
     if (!token) return next(new Error("Authentication required"));
@@ -193,13 +180,16 @@ module.exports = function (io) {
         hostUserId: socket.data.userId,
         members: new Map(),
         snapshot: null,
+        drawers: new Set(),
+        submission: null,
+        pending: null,
+        analyzing: false,
         aiEnabled: false,
         createdAt: new Date().toISOString(),
       };
       rooms.set(id, room);
       room.members.set(socket.id, socket.data.userId);
       socket.data.activeRoomId = id;
-      userStrokes.set(socket.id, []);
       await socket.join(room.channel);
 
       reply(ack, { room: roomSummary(room), isHost: true, snapshot: null });
@@ -215,7 +205,7 @@ module.exports = function (io) {
         return reply(ack, {
           room: roomSummary(room),
           isHost: room.hostUserId === socket.data.userId,
-          snapshot: room.snapshot,
+          snapshot: snapshotUrl(room.snapshot),
         });
       }
 
@@ -233,13 +223,12 @@ module.exports = function (io) {
       }
       room.members.set(socket.id, socket.data.userId);
       socket.data.activeRoomId = roomId;
-      userStrokes.set(socket.id, []);
       await socket.join(room.channel);
 
       const result = {
         room: roomSummary(room),
         isHost: room.hostUserId === socket.data.userId,
-        snapshot: room.snapshot,
+        snapshot: snapshotUrl(room.snapshot),
       };
       reply(ack, result);
       broadcastRoomStatus(io, room);
@@ -265,13 +254,13 @@ module.exports = function (io) {
         return reply(ack, { error: "Only the room host can close it." });
       }
 
+      clearBoard(room);
       io.to(room.channel).emit("room:closed", { roomId });
       const memberSockets = [...room.members.keys()]
         .map((socketId) => io.sockets.sockets.get(socketId))
         .filter(Boolean);
       await Promise.all(memberSockets.map(async (memberSocket) => {
         memberSocket.data.activeRoomId = null;
-        userStrokes.delete(memberSocket.id);
         await memberSocket.leave(room.channel);
       }));
       rooms.delete(roomId);
@@ -293,6 +282,7 @@ module.exports = function (io) {
       }
 
       room.aiEnabled = data.enabled;
+      if (!room.aiEnabled) cancelPrediction(room);
       const result = { roomId, enabled: room.aiEnabled };
       io.to(room.channel).emit("room:ai_state", result);
       broadcastRoomList(io);
@@ -303,75 +293,44 @@ module.exports = function (io) {
       const room = rooms.get(socket.data.activeRoomId);
       if (!room) return reply(ack, { error: "Join a room before clearing the canvas." });
 
-      room.snapshot = null;
-      for (const socketId of room.members.keys()) userStrokes.set(socketId, []);
+      clearBoard(room);
       socket.to(room.channel).emit("room:canvas_cleared", { roomId: room.id });
       reply(ack, { success: true });
     });
 
     socket.on("drawing", (data) => {
       const room = rooms.get(socket.data.activeRoomId);
-      if (!room || !data || !data.currentPoint) return;
+      if (!room) return;
+      const segment = readSegment(data);
+      if (!segment) return;
 
-      socket.to(room.channel).emit("drawing", data);
-      const strokes = userStrokes.get(socket.id);
-      if (strokes && strokes.length < 5000) {
-        strokes.push(data.currentPoint);
+      if (segment.prevPoint && !room.drawers.has(socket.id)) {
+        room.drawers.add(socket.id);
+        cancelPrediction(room);
       }
+      socket.to(room.channel).emit("drawing", segment);
     });
 
-    socket.on("stroke_completed", async (data) => {
+    socket.on("stroke_completed", async (data, ack) => {
       const room = rooms.get(socket.data.activeRoomId);
-      if (!room) return;
-
-      const imageSnapshot = typeof data?.imageSnapshot === "string" ? data.imageSnapshot : "";
-      const isDataUrl = /^data:image\/[a-zA-Z0-9.+-]+;base64,/.test(imageSnapshot);
-      if (isDataUrl && imageSnapshot.length <= MAX_SNAPSHOT_LENGTH) {
-        room.snapshot = imageSnapshot;
+      if (!room || (data?.roomId && data.roomId !== room.id) || !room.drawers.delete(socket.id)) {
+        return reply(ack, { skipped: true });
       }
 
-      const points = userStrokes.get(socket.id) || [];
-      if (!room.aiEnabled || points.length < 5 || !isDataUrl) {
-        userStrokes.set(socket.id, []);
-        if (room.aiEnabled && isDataUrl) {
-          io.to(room.channel).emit("ai_prediction", { roomId: room.id, predictions: [] });
-        } else {
-          socket.emit("ai_prediction", { roomId: room.id, predictions: [] });
-        }
-        return;
+      const submission = { analyze: room.aiEnabled };
+      room.submission = submission;
+      const snapshot = await readSnapshot(data?.imageSnapshot);
+      if (room.submission !== submission) return reply(ack, { skipped: true });
+      room.submission = null;
+      if (!snapshot) {
+        return reply(ack, { error: "Could not read the whiteboard snapshot." });
       }
 
-      try {
-        const trimmed = imageSnapshot.trim();
-        const mimeMatch = trimmed.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
-        const mimeType = mimeMatch ? mimeMatch[1] : "image/png";
-        const base64 = trimmed.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
-        const buffer = Buffer.from(base64, "base64");
-        const blob = new Blob([buffer], { type: mimeType });
-
-        let aiSuggestions;
-        try {
-          const classifier = await getClassifier();
-          const sketchImage = await prepareSketchImage(blob);
-          const results = await classifier(sketchImage, { top_k: 1 });
-          aiSuggestions = Array.isArray(results) ? results.slice(0, 1) : [];
-        } catch (error) {
-          if (error.message?.includes("logits is not iterable")) {
-            aiSuggestions = [{ label: "User Doodle", score: 1.0 }];
-          } else {
-            throw error;
-          }
-        }
-
-        io.to(room.channel).emit("ai_prediction", {
-          roomId: room.id,
-          predictions: aiSuggestions,
-        });
-      } catch (error) {
-        console.log("AI analysis", error);
-        socket.emit("ai_prediction", { roomId: room.id, predictions: [] });
-      } finally {
-        userStrokes.set(socket.id, []);
+      room.snapshot = { bytes: snapshot.bytes, format: snapshot.format };
+      reply(ack, { analyzing: submission.analyze });
+      if (submission.analyze) {
+        room.pending = snapshot;
+        await predictLatest(io, room, classify);
       }
     });
 

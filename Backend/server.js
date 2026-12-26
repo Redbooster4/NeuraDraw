@@ -1,4 +1,5 @@
-require("dotenv").config();
+const path = require("node:path");
+require("dotenv").config({ path: path.join(__dirname, ".env") });
 const http = require("http");
 const mongoose = require("mongoose");
 const { Server } = require("socket.io");
